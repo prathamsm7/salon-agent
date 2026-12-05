@@ -2,15 +2,22 @@
 
 import logging
 import os
-import time
+import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import InterfaceError, OperationalError, TimeoutError as SATimeoutError
 from sqlalchemy.orm import sessionmaker
 
 logger = logging.getLogger("uvicorn.error")
+
+# A sleeping hosted Postgres often refuses connections for a minute. Keep
+# retrying from a background thread so the process can pass health checks.
+_RETRYABLE = (OperationalError, InterfaceError, SATimeoutError, OSError, TimeoutError)
+_ready = threading.Event()
+_stop = threading.Event()
+_thread: threading.Thread | None = None
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BACKEND_DIR / ".env")
@@ -36,6 +43,7 @@ engine = create_engine(
     pool_recycle=300,
     connect_args={
         "prepare_threshold": None,
+        "connect_timeout": 5,
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,
@@ -53,23 +61,58 @@ def get_db():
         db.close()
 
 
-def init_db() -> None:
-    """Create tables and seed. A dropped hosted connection is retried."""
-    last_error: OperationalError | None = None
-    for attempt in range(3):
+def database_ready() -> bool:
+    return _ready.is_set()
+
+
+def wait_for_database(timeout: float) -> bool:
+    return _ready.wait(timeout)
+
+
+def start_database() -> None:
+    """Connect, create tables, and seed without blocking the web server."""
+    global _thread
+    if _ready.is_set() or (_thread is not None and _thread.is_alive()):
+        return
+    _stop.clear()
+    _thread = threading.Thread(target=_init_db_with_retries, name="db-init", daemon=True)
+    _thread.start()
+
+
+def stop_database() -> None:
+    _stop.set()
+
+
+def _init_db_with_retries() -> None:
+    attempt = 0
+    while not _stop.is_set():
+        attempt += 1
         try:
             _init_db_once()
-            return
-        except OperationalError as exc:
-            last_error = exc
+        except _RETRYABLE as exc:
             engine.dispose()
+            delay = min(10.0, 1.5 * attempt)
             logger.warning(
-                "Database connection dropped during startup (attempt %s of 3). Retrying.",
-                attempt + 1,
+                "Database connection dropped during startup (attempt %s): %s. Retrying in %.0f seconds.",
+                attempt,
+                _error_line(exc),
+                delay,
             )
-            time.sleep(1.5 * (attempt + 1))
-    assert last_error is not None
-    raise last_error
+            if _stop.wait(delay):
+                return
+            continue
+        except Exception:
+            logger.exception("Database startup failed and will not be retried.")
+            return
+        _ready.set()
+        logger.info("Database ready after %s attempt(s).", attempt)
+        return
+
+
+def _error_line(exc: BaseException) -> str:
+    text = str(exc).strip().splitlines()
+    line = text[0] if text else exc.__class__.__name__
+    return line[:300]
 
 
 def _init_db_once() -> None:

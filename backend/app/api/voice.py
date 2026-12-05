@@ -7,7 +7,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.auth import user_from_token
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, wait_for_database
 from app.db.store import VoiceDenied, prepare_voice
 from app.voice.deepgram_session import DeepgramSalonSession
 
@@ -18,6 +18,12 @@ logger = logging.getLogger("uvicorn.error")
 @router.websocket("/voice")
 async def voice(websocket: WebSocket) -> None:
     await websocket.accept()
+    if not await asyncio.to_thread(wait_for_database, 2):
+        await websocket.send_json(
+            {"type": "error", "message": "The salon is still starting. Try again in a moment."}
+        )
+        await websocket.close(code=1013)
+        return
     token = websocket.query_params.get("token") or ""
     raw_conversation = websocket.query_params.get("conversation_id")
     with SessionLocal() as db:
