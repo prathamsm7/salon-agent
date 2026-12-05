@@ -75,4 +75,8 @@ databases:
     region: oregon
     databaseName: salon
     postgresMajorVersion: "16"
-    ipAllowList: []
+    # Docker cannot resolve the private hostname, so the service uses the
+    # public one. An empty list rejects that connection during the SSL handshake.
+    ipAllowList:
+      - source: 0.0.0.0/0
+        description: everywhere
