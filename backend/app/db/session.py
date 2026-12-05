@@ -4,6 +4,7 @@ import logging
 import os
 import threading
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
@@ -26,11 +27,32 @@ def _sqlalchemy_url(url: str) -> str:
     """Accept the postgres URLs hosts provide and use the psycopg driver."""
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://") :]
+    url = _public_render_host(url)
     if url.startswith("postgresql+"):
         return url
     if url.startswith("postgresql://"):
         return "postgresql+psycopg://" + url[len("postgresql://") :]
     return url
+
+
+def _public_render_host(url: str) -> str:
+    """Docker on Render cannot resolve the private dpg- hostname."""
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if "." in host or not host.startswith("dpg-"):
+        return url
+    public = f"{host}.oregon-postgres.render.com"
+    at = url.rfind("@")
+    if at < 0 or not url.startswith(host, at + 1):
+        return url
+    url = url[: at + 1] + public + url[at + 1 + len(host) :]
+    if "sslmode=" not in url:
+        url += ("&" if "?" in url else "?") + "sslmode=require"
+    return url
+
+
+def database_host() -> str:
+    return urlparse(DATABASE_URL).hostname or "unknown"
 
 
 DATABASE_URL = _sqlalchemy_url(os.environ.get("DATABASE_URL", ""))
@@ -93,8 +115,9 @@ def _init_db_with_retries() -> None:
             engine.dispose()
             delay = min(10.0, 1.5 * attempt)
             logger.warning(
-                "Database connection dropped during startup (attempt %s): %s. Retrying in %.0f seconds.",
+                "Database connection dropped during startup (attempt %s, host %s): %s. Retrying in %.0f seconds.",
                 attempt,
+                database_host(),
                 _error_line(exc),
                 delay,
             )
