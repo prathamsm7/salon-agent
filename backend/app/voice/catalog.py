@@ -308,7 +308,7 @@ SERVICE_FUNCTIONS = [
     {
         "name": "find_services",
         "description": (
-            "Search the catalog. Pass exactly one descriptive phrase per service or problem. "
+            "Search the service into the catalog. Pass exactly one descriptive phrase per service or problem. "
             "Haircut and beard is two phrases. Dry frizzy hair is one phrase, for example "
             "\"dry frizzy hair smoother treatment\". Do not add synonym queries. "
             "A named service includes gender and the treatment, for example "

@@ -18,25 +18,9 @@ services:
         value: http://localhost:3000
       - key: DEEPGRAM_API_KEY
         sync: false
-      - key: THINK_PROVIDER
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        sync: false
-      - key: USE_ELEVENLABS
-        sync: false
-      - key: ELEVENLABS_API_KEY
-        sync: false
-      - key: ELEVENLABS_VOICE_ID
-        sync: false
       - key: UPSTASH_VECTOR_REST_URL
         sync: false
       - key: UPSTASH_VECTOR_REST_TOKEN
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
-      - key: RESEND_FROM
         sync: false
       - key: SMTP_HOST
         sync: false

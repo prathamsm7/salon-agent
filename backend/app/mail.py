@@ -5,7 +5,6 @@ import os
 import smtplib
 from email.message import EmailMessage
 
-import httpx
 from fastapi import HTTPException
 
 logger = logging.getLogger("uvicorn.error")
@@ -20,42 +19,10 @@ def _body(code: str) -> str:
 
 def send_sign_in_code(email: str, code: str) -> None:
     """Email a 6-digit code. Gmail is used when SMTP is configured."""
-    if os.environ.get("SMTP_HOST", "").strip():
-        try:
-            _send_smtp(email, code)
-        except HTTPException:
-            if not os.environ.get("RESEND_API_KEY", "").strip():
-                raise
-            logger.warning("Gmail SMTP failed. Trying Resend.")
-            _send_resend(email, code)
-        return
-    if not os.environ.get("RESEND_API_KEY", "").strip():
+    if not os.environ.get("SMTP_HOST", "").strip():
         print(f"OTP for {email}: {code}", flush=True)
         return
-    _send_resend(email, code)
-
-
-def _send_resend(email: str, code: str) -> None:
-    api_key = os.environ.get("RESEND_API_KEY", "").strip()
-    sender = os.environ.get("RESEND_FROM", "Kesh Kala <onboarding@resend.dev>").strip()
-    try:
-        response = httpx.post(
-            "https://api.resend.com/emails",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={
-                "from": sender,
-                "to": [email],
-                "subject": _SUBJECT,
-                "text": _body(code),
-            },
-            timeout=15,
-        )
-    except httpx.HTTPError as exc:
-        logger.warning("Resend request failed: %s", exc)
-        raise HTTPException(status_code=502, detail=_FAILED) from exc
-    if response.status_code >= 400:
-        logger.warning("Resend rejected the sign-in email: %s", response.text[:300])
-        raise HTTPException(status_code=502, detail=_FAILED)
+    _send_smtp(email, code)
 
 
 def _send_smtp(email: str, code: str) -> None:

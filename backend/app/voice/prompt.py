@@ -40,27 +40,17 @@ SALON_SUPPORT_FUNCTIONS = [
 def system_prompt(
     caller_name: str | None = None,
     recap: str | None = None,
-    bilingual: bool = False,
 ) -> str:
     """Build Tara's instructions, including the caller's name and a short chat recap."""
     now = salon_now()
     clock = now.strftime("%I:%M %p").lstrip("0")
     caller = (caller_name or "the signed-in customer").replace("{", "").replace("}", "")
     safe_recap = (recap or "").replace("{", "(").replace("}", ")")
-    if bilingual:
-        language = (
-            "Reply in the same language the caller just used. "
-            "English stays natural spoken English. "
-            "Hindi stays natural spoken Hindi in Devanagari, not Latin letters. "
-            "If they mix both, use the language they used most. "
-            "Keep service names as they are stored.\n"
-        )
-    else:
-        language = (
-            "Always reply in natural spoken English, even if the caller spoke Hindi. "
-            "The voice cannot pronounce Hindi. Do not translate the reply into Hindi or Hinglish. "
-            "Say full sentences, not a word at a time. Keep service names as they are stored.\n"
-        )
+    language = (
+        "Always reply in natural spoken English, even if the caller spoke Hindi. "
+        "Do not translate the reply into Hindi or Hinglish. "
+        "Say full sentences, not a word at a time. Keep service names as they are stored.\n"
+    )
     continued = ""
     if safe_recap:
         continued = (

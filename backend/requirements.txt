@@ -4,7 +4,6 @@ python-dotenv==1.2.4
 deepgram-sdk==7.13.0
 upstash-vector==0.8.0
 certifi==2026.7.22
-httpx==0.28.1
 websockets==16.1.1
 pydantic==2.14.0
 sqlalchemy==2.0.44

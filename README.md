@@ -18,14 +18,14 @@ Voice receptionist for salon bookings. Customers talk or type with Tara over a W
 - **Your appointments.** The sidebar lists active and past visits. An upcoming chat can be reopened. A past chat is read-only.
 - **Saved chats.** Messages stay on the account, so a reconnect continues from the earlier conversation.
 - **Ending the call.** Tara asks before hanging up. A call with no reply closes on its own.
-- **Voice.** Deepgram speaks English. With ElevenLabs turned on, Tara can answer in Hindi when the customer speaks Hindi.
+- **Voice.** Deepgram speaks English.
 
 ## Stack
 
 - **Backend:** FastAPI + Deepgram Voice Agent + PostgreSQL
 - **Frontend:** Next.js chat UI with live mic and text input
 - **Catalog search:** Upstash Vector
-- **Sign-in email:** Gmail SMTP when `SMTP_HOST` is set. Resend is the fallback and can mail customers only after a domain is verified.
+- **Sign-in email:** Gmail SMTP when `SMTP_HOST` is set. Development prints the code when SMTP is not configured.
 - **Tracing:** Langfuse records each tool call when its keys are set.
 
 ## Project layout
@@ -55,7 +55,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Fill in `DATABASE_URL`, `DEEPGRAM_API_KEY`, `JWT_SECRET`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. For sign-in mail, set the `SMTP_*` values. Leave `SMTP_HOST` empty only if Resend should send the code.
+Fill in `DATABASE_URL`, `DEEPGRAM_API_KEY`, `JWT_SECRET`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. For sign-in mail, set the `SMTP_*` values. Leave `SMTP_HOST` empty to print codes locally in development.
 
 `backend/data/slots.json` is the seed file. The API copies staff and slots into Postgres on startup and does not replace rows that are already there.
 

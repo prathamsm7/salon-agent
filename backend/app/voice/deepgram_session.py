@@ -184,7 +184,7 @@ class DeepgramSalonSession:
                         language="en-IN",
                         smart_format=True,
                         # Silence before the guest is treated as finished. Extra listen fields are rejected.
-                        endpointing=500,
+                        eot_timeout_ms=500,
                         keyterms=[
                             "hair",
                             "frizzy",
