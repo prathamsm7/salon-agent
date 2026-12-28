@@ -114,12 +114,28 @@ def book_appointment(
     if not slot_id:
         return "Which shown slot should I book?\n" + format_slots(session.get("available_slots") or [])
     balance = get_wallet_balance(user_id)
-    if balance < total:
+    from app.services.wallet.wallet_service import WalletService
+    from app.services.policy.booking_policy import calculate_booking_advance
+
+    ws = WalletService()
+    advance_amount = calculate_booking_advance(total)  # Default policy call
+
+    if balance < advance_amount:
         session["pending_slot_id"] = None
         return (
-            f"The salon wallet has {balance} rupees, but this booking costs {total} rupees. "
+            f"The salon wallet has {balance} rupees, but this booking advance is {advance_amount} rupees. "
             "Add funds before confirming the booking."
         )
+
+    # Reserve the advance amount in the wallet
+    try:
+        ws.reserve_funds(session.get("user_id"), f"BOOK-{slot_id}", advance_amount)
+    except Exception as exc:
+        session["pending_slot_id"] = None
+        return str(exc)
+
+    # Continue with existing confirmation flow
+
 
     shown = {slot.get("slot_id"): slot for slot in session.get("available_slots") or []}
     if shown and slot_id not in shown:

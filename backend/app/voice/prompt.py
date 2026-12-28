@@ -101,7 +101,7 @@ BOOKING_AGENT_FUNCTIONS = [
     EXTRACT_FUNCTION,
     *SERVICE_FUNCTIONS,
     AVAILABILITY_FUNCTION,
-    *[fn for fn in APPOINTMENT_FUNCTIONS if fn["name"] != "cancel_appointment"],
+    *[fn for fn in APPOINTMENT_FUNCTIONS if fn["name"] not in {"cancel_appointment", "check_refund_status", "create_refund_request"}],
     RETURN_TO_ORCHESTRATOR_FUNCTION,
     END_SESSION_FUNCTION,
 ]
@@ -110,7 +110,7 @@ REFUND_AGENT_FUNCTIONS = [
     *[
         function
         for function in APPOINTMENT_FUNCTIONS
-        if function["name"] in {"list_bookings", "cancel_appointment"}
+        if function["name"] in {"list_bookings", "cancel_appointment", "check_refund_status", "create_refund_request"}
     ],
     REFUND_FUNCTION,
     RETURN_TO_ORCHESTRATOR_FUNCTION,

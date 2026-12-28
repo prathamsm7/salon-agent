@@ -13,12 +13,17 @@ Voice receptionist for salon bookings. Customers talk or type with Tara over a W
 - **Service details.** Tara can explain what a shown service includes and walk through the stored steps.
 - **Build a visit.** The customer adds or removes services, then hears a summary before anything is booked.
 - **Open times.** Tara checks slots that have not already started, in Asia/Kolkata, and names the staff member with the time.
-- **Book, change, or cancel.** A booking is saved only after a clear yes. An upcoming visit can be rescheduled, cancelled, or given another service. Those changes are allowed only more than 12 hours before the start.
+- **Book and change.** A booking is saved only after a clear yes and the quoted amount is charged from the customer's salon wallet. An upcoming visit can be rescheduled or given another service. Those changes are allowed only more than 12 hours before the start. Cancelling a wallet-paid upcoming appointment returns the full charge to the salon wallet.
+- **Agent handoff.** An Orchestrator routes requests to the Booking Agent or Refund Agent by updating Deepgram's think settings on the live voice session. The Refund Agent uses backend tools to cancel bookings and check wallet refund status.
 - **Google Calendar.** A confirmed appointment is written to that staff member’s calendar.
 - **Your appointments.** The sidebar lists active and past visits. An upcoming chat can be reopened. A past chat is read-only.
 - **Saved chats.** Messages stay on the account, so a reconnect continues from the earlier conversation.
 - **Ending the call.** Tara asks before hanging up. A call with no reply closes on its own.
-- **Voice.** Deepgram speaks English.
+- **Voice.** The listener accepts English and Hindi; Deepgram speaks English.
+
+## AI flow
+
+See the [current AI flow chart](docs/current-ai-flow.md) for the voice session, agent handoffs, tool execution, and backend actions.
 
 ## Stack
 
@@ -55,7 +60,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Fill in `DATABASE_URL`, `DEEPGRAM_API_KEY`, `JWT_SECRET`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. For sign-in mail, set the `SMTP_*` values. Leave `SMTP_HOST` empty to print codes locally in development.
+Fill in `DATABASE_URL`, `DEEPGRAM_API_KEY`, `JWT_SECRET`, `WALLET_ADMIN_TOKEN`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. Use a separate long random secret for `WALLET_ADMIN_TOKEN`. For sign-in mail, set the `SMTP_*` values. Leave `SMTP_HOST` empty to print codes locally in development.
 
 `backend/data/slots.json` is the seed file. The API copies staff and slots into Postgres on startup and does not replace rows that are already there.
 
@@ -87,6 +92,8 @@ Open [http://localhost:3000](http://localhost:3000).
 | `POST /api/auth/otp/verify` | Exchange the code for a session token |
 | `GET /api/auth/me` | The signed-in account |
 | `GET /api/bookings` | Active and past bookings for the signed-in user |
+| `GET /api/wallet` | Stored salon-wallet balance for the signed-in user |
+| `POST /api/wallet/credit` | Admin-token-only wallet credit; requires `user_id`, `amount_inr`, and a unique `reference` |
 | `GET /api/conversations/{id}/messages` | Saved messages for one of that user’s chats |
 | `WS /api/voice` | Deepgram-backed voice session. The caller must be signed in. |
 
@@ -104,3 +111,26 @@ Gmail SMTP works from that instance. Render’s free web service blocks outbound
 
 - Do not commit `.env` or `.env.local`. Use the `.env.example` files.
 - `render.yaml` describes the older Render service. It no longer injects a Render Postgres URL.
+- Wallet funds are provisioned outside this voice flow; wallet top-ups and external payment processing are not implemented. Cancellations refund only bookings charged through this wallet flow. New bookings require enough wallet balance before confirmation.
+
+Manually credit a wallet by setting `WALLET_ADMIN_TOKEN` on the backend, then calling:
+
+```bash
+curl -X POST http://localhost:8000/api/wallet/credit \
+  -H "Content-Type: application/json" \
+  -H "X-Wallet-Admin-Token: YOUR_WALLET_ADMIN_TOKEN" \
+  -d '{"user_id": 1, "amount_inr": 500, "reference": "manual-credit-001"}'
+```
+
+Use the customer's database `user_id` and a new `reference` for each credit. Repeating the same reference with the same user and amount returns the original credit instead of adding it twice.
+
+To manually credit a wallet, set `WALLET_ADMIN_TOKEN` on the backend, then send:
+
+```bash
+curl -X POST http://localhost:8000/api/wallet/credit \
+  -H "Content-Type: application/json" \
+  -H "X-Wallet-Admin-Token: YOUR_WALLET_ADMIN_TOKEN" \
+  -d '{"user_id": 1, "amount_inr": 500, "reference": "manual-credit-001"}'
+```
+
+Use the customer's database `user_id`. Keep each `reference` unique; retrying the same reference with the same user and amount returns the original credit instead of crediting again. Reusing it for different details returns `409 Conflict`.
