@@ -27,10 +27,15 @@ from deepgram.agent.v1.types import (
     AgentV1Settings,
     AgentV1SettingsAgent,
     AgentV1SettingsAgentListen,
-    AgentV1SettingsAgentListenProvider_V1,
+    AgentV1SettingsAgentListenProvider_V2,
     AgentV1SettingsAudio,
     AgentV1SettingsAudioInput,
     AgentV1SettingsAudioOutput,
+    AgentV1UpdateThink,
+)
+from deepgram.agent.v1.types import (
+    AgentV1SettingsAgentContextListen,
+    AgentV1SettingsAgentContextListenProvider_V2,
 )
 from deepgram.core.events import EventType
 
@@ -40,8 +45,9 @@ from app.voice.salon_backend import (
     ensure_services_indexed,
     new_session,
 )
+from app.voice.prompt import AGENT_FUNCTIONS
 from app.voice.speak import speak_settings
-from app.voice.think import think_settings
+from app.voice.think import AgentRole, think_settings
 from app.db.store import save_message
 from app.observability.langfuse_tracing import (
     begin_session_trace,
@@ -86,6 +92,9 @@ class DeepgramSalonSession:
         self.salon["user_name"] = user_name
         self.salon["conversation_id"] = conversation_id
         apply_saved_booking(self.salon, booking)
+        self._active_agent_role: AgentRole = "orchestrator"
+        self._pending_agent_role: AgentRole | None = None
+        self._think_update_deadline: float | None = None
         self._open = True
         self._settings_applied = threading.Event()
         self._startup_error: str | None = None
@@ -99,6 +108,7 @@ class DeepgramSalonSession:
         self._quiet_since: float | None = None
         self._agent_speaking = False
         self._tools_in_flight = 0
+        self._audio_frames_sent = 0
         self._functions: queue.Queue = queue.Queue()
         self._end_after_audio = False
         self._end_reason: str | None = None
@@ -143,9 +153,18 @@ class DeepgramSalonSession:
         # The mic streams while the guest is on the call, including while they speak.
         self._note_user_speech()
         try:
+            first_frame = False
             with self._send_lock:
                 if self.agent:
                     self.agent.send_media(audio)
+                    self._audio_frames_sent += 1
+                    first_frame = self._audio_frames_sent == 1
+            if first_frame:
+                logger.info(
+                    "Voice audio input received conversation=%s first_frame_bytes=%s",
+                    self.conversation_id,
+                    len(audio),
+                )
         except Exception as exc:
             self._fail_send(exc)
 
@@ -176,34 +195,20 @@ class DeepgramSalonSession:
                 ),
             ),
             agent=AgentV1SettingsAgent(
-                listen=AgentV1SettingsAgentListen(
-                    provider=AgentV1SettingsAgentListenProvider_V1(
+                listen=AgentV1SettingsAgentContextListen(
+                    provider=AgentV1SettingsAgentContextListenProvider_V2(
                         type="deepgram",
-                        model="nova-3",
-                        # multi writes Indian English in Telugu or Gujarati script. en-IN stays English.
-                        language="en-IN",
-                        smart_format=True,
-                        # Silence before the guest is treated as finished. Extra listen fields are rejected.
-                        eot_timeout_ms=500,
-                        keyterms=[
-                            "hair",
-                            "frizzy",
-                            "treatment",
-                            "smoothening",
-                            "haircut",
-                            "beard",
-                            "facial",
-                            "cleanup",
-                            "keratin",
-                            "highlights",
-                            "waxing",
-                            "manicure",
-                            "pedicure",
-                            "rupees",
-                        ],
+                        model="flux-general-en",
+                        eot_threshold=0.9,
+                        eot_timeout_ms= 7000,
+                        version="v2"
                     )
                 ),
-                think=think_settings(self.caller_name, self.recap),
+                think=think_settings(
+                    self.caller_name,
+                    self.recap,
+                    self._active_agent_role,
+                ),
                 speak=speak_settings(),
                 greeting=self.greeting,
             ),
@@ -233,10 +238,11 @@ class DeepgramSalonSession:
                 # Answer off the socket thread. A calendar check must not stall Deepgram's read loop.
                 with self._send_lock:
                     self._tools_in_flight += 1
+                    role = self._pending_agent_role or self._active_agent_role
                 self._quiet_since = None
                 self._note_activity()
                 self._cancel_idle_goodbye()
-                self._functions.put(fn)
+                self._functions.put((role, fn))
             return
 
         msg_type = getattr(message, "type", type(message).__name__)
@@ -244,6 +250,17 @@ class DeepgramSalonSession:
             self._settings_applied.set()
             self._emit("json", {"type": "status", "state": "live"})
             begin_session_trace(self.salon, self.greeting)
+        elif msg_type == "ThinkUpdated":
+            with self._send_lock:
+                if self._pending_agent_role:
+                    self._active_agent_role = self._pending_agent_role
+                    self._pending_agent_role = None
+                    self._think_update_deadline = None
+            logger.info(
+                "Voice agent think settings updated conversation=%s agent=%s",
+                self.conversation_id,
+                self._active_agent_role,
+            )
         elif msg_type == "ConversationText":
             role = getattr(message, "role", "assistant")
             content = getattr(message, "content", "") or ""
@@ -252,6 +269,11 @@ class DeepgramSalonSession:
                 if stored_role == "user":
                     self._note_user_speech()
                     self.salon["last_user_message"] = content
+                    logger.info(
+                        "Voice user transcript received conversation=%s characters=%s",
+                        self.conversation_id,
+                        len(content),
+                    )
                 save_message(self.conversation_id, stored_role, content)
                 self._emit("json", {"type": "transcript", "role": stored_role, "content": content})
                 trace_turn(self.salon, stored_role, content)
@@ -269,6 +291,7 @@ class DeepgramSalonSession:
                 trace_thinking(self.salon, content)
         elif msg_type == "UserStartedSpeaking":
             self._note_user_speech()
+            logger.info("Voice speech detected conversation=%s", self.conversation_id)
             # The guest talked over Tara. The browser stops her buffered audio.
             self._emit("json", {"type": "barge_in"})
         elif msg_type == "AgentStartedSpeaking":
@@ -305,12 +328,61 @@ class DeepgramSalonSession:
             save_message(self.conversation_id, "choice", choice_list)
             trace_turn(self.salon, "choice", choice_list)
 
-    def _handle_function_call(self, fn: Any) -> None:
+    def _handle_function_call(self, role: AgentRole, fn: Any) -> None:
         if not self.agent:
             return
         raw_args = fn.arguments
         params = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
-        content = dispatch(self.salon, fn.name, params)
+        transition: AgentRole | None = None
+        if role == "orchestrator" and fn.name == "handoff_to_booking":
+            transition = "booking"
+            content = "Continue the customer's request using the booking instructions. Do not repeat the greeting."
+        elif role == "orchestrator" and fn.name == "handoff_to_refund":
+            transition = "refund"
+            content = (
+                "Continue the customer's request using the refund specialist instructions. "
+                "Report only cancellation or wallet-refund actions confirmed by backend tools."
+            )
+        elif role != "orchestrator" and fn.name == "return_to_orchestrator":
+            transition = "orchestrator"
+            content = (
+                "Continue the conversation based on the specialist's result. "
+                "Do not repeat the greeting or claim more than that result reports."
+            )
+        elif fn.name not in {function["name"] for function in AGENT_FUNCTIONS[role]}:
+            content = f"Function {fn.name} is not available to the {role} agent."
+            log_action(self.salon, fn.name, params, content)
+        else:
+            content = dispatch(self.salon, fn.name, params)
+
+        if transition:
+            try:
+                self._switch_agent(transition)
+            except Exception as exc:
+                logger.exception(
+                    "Voice agent handoff failed conversation=%s target=%s",
+                    self.conversation_id,
+                    transition,
+                )
+                trace_session_error(self.salon, str(exc))
+                self._emit(
+                    "json",
+                    {
+                        "type": "error",
+                        "message": "The voice agent could not switch roles. Please reconnect.",
+                    },
+                )
+                self._end_reason = "agent_handoff_error"
+                self._finish_call()
+                return
+            else:
+                log_action(
+                    self.salon,
+                    "agent_handoff",
+                    {"from": role, "to": transition},
+                    str(params.get("request_summary") or params.get("summary") or "Handoff complete."),
+                )
+
         if self.salon.get("end_reason") == "goodbye":
             self._end_after_audio = True
             self._end_reason = "goodbye"
@@ -330,6 +402,49 @@ class DeepgramSalonSession:
                     content=content if isinstance(content, str) else json.dumps(content),
                 )
             )
+        logger.info(
+            "Voice function response sent conversation=%s agent=%s function=%s",
+            self.conversation_id,
+            self._active_agent_role,
+            fn.name,
+        )
+
+    def _switch_agent(self, role: AgentRole) -> None:
+        """Request a specialist configuration change without blocking the function response."""
+        if role == self._active_agent_role:
+            return
+        if not self.agent:
+            raise RuntimeError("The voice agent connection is not available.")
+
+        with self._send_lock:
+            if not self.agent:
+                raise RuntimeError("The voice agent connection is not available.")
+            previous = self._active_agent_role
+            self._pending_agent_role = role
+            self._active_agent_role = role
+            self._think_update_deadline = time.monotonic() + 10
+            try:
+                self.agent.send_update_think(
+                    AgentV1UpdateThink(
+                        think=think_settings(
+                            self.caller_name,
+                            self.recap,
+                            role,
+                        )
+                    )
+                )
+            except Exception:
+                self._active_agent_role = previous
+                self._pending_agent_role = None
+                self._think_update_deadline = None
+                raise
+
+        logger.info(
+            "Voice agent handoff requested conversation=%s from=%s to=%s",
+            self.conversation_id,
+            previous,
+            role,
+        )
 
     def _on_error(self, error: Any) -> None:
         trace_session_error(self.salon, str(error))
@@ -337,13 +452,27 @@ class DeepgramSalonSession:
 
     def _function_loop(self) -> None:
         while True:
-            fn = self._functions.get()
-            if fn is None or not self._open:
+            work = self._functions.get()
+            if work is None or not self._open:
                 return
+            role, fn = work
             try:
-                self._handle_function_call(fn)
+                self._handle_function_call(role, fn)
             except Exception:
-                logger.exception("Voice function call failed")
+                logger.exception(
+                    "Voice function call failed conversation=%s agent=%s",
+                    self.conversation_id,
+                    role,
+                )
+                self._emit(
+                    "json",
+                    {
+                        "type": "error",
+                        "message": "The voice request failed while processing. Please reconnect.",
+                    },
+                )
+                self._end_reason = "function_error"
+                self._finish_call()
             finally:
                 with self._send_lock:
                     self._tools_in_flight = max(0, self._tools_in_flight - 1)
@@ -357,6 +486,26 @@ class DeepgramSalonSession:
         while self._open:
             time.sleep(5)
             if not self._open or not self.agent or not self._settings_applied.is_set():
+                continue
+            if (
+                self._pending_agent_role
+                and self._think_update_deadline is not None
+                and time.monotonic() > self._think_update_deadline
+            ):
+                logger.error(
+                    "Voice agent handoff was not acknowledged conversation=%s target=%s",
+                    self.conversation_id,
+                    self._pending_agent_role,
+                )
+                self._emit(
+                    "json",
+                    {
+                        "type": "error",
+                        "message": "The voice agent could not switch roles. Please reconnect.",
+                    },
+                )
+                self._end_reason = "agent_handoff_error"
+                self._finish_call()
                 continue
             if (
                 self._end_after_audio

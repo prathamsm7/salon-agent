@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -131,6 +132,25 @@ class BookingService(Base):
     duration_min: Mapped[int] = mapped_column(Integer, default=0)
 
     booking: Mapped[Booking] = relationship(back_populates="services")
+
+
+class WalletTransaction(Base):
+    __tablename__ = "wallet_transactions"
+    __table_args__ = (
+        UniqueConstraint("booking_code", "kind"),
+        CheckConstraint("amount_inr != 0"),
+        Index("uq_wallet_transaction_reference", "reference", unique=True),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    booking_code: Mapped[str | None] = mapped_column(String(80), index=True)
+    reference: Mapped[str | None] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(24))
+    amount_inr: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class Message(Base):

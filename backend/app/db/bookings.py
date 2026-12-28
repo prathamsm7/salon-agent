@@ -13,6 +13,7 @@ from app.db.errors import VoiceDenied
 from app.db.models import Booking, BookingService, Conversation, Slot, User
 from app.db.session import SessionLocal
 from app.db.slots import lock_slot
+from app.db.wallet import charge_booking, lock_wallet, refund_booking
 from app.salon_time import change_locked, salon_now, slot_is_past, slot_start
 
 _LOCKED = (
@@ -155,6 +156,7 @@ def confirm_booking(
         conversation = db.get(Conversation, conversation_id)
         if conversation is None or conversation.user_id != user_id:
             raise VoiceDenied("This chat is not on the signed-in account.")
+        available = lock_wallet(db, user_id)
         existing = db.scalar(
             select(Booking).where(
                 Booking.conversation_id == conversation_id,
@@ -164,6 +166,14 @@ def confirm_booking(
         if existing is not None:
             raise VoiceDenied(
                 "This chat already has an appointment. Reschedule or cancel that one."
+            )
+        total = sum(int(service.get("price_inr") or 0) for service in services)
+        if total <= 0:
+            raise VoiceDenied("The booking total must be greater than zero.")
+        if available < total:
+            raise VoiceDenied(
+                f"The salon wallet has {available} rupees, but this booking costs "
+                f"{total} rupees. Add funds before confirming."
             )
         slot = _slot_for_opening(db, slot_id)
         if slot is None or slot.status != "available" or slot_is_past(slot.date, slot.time):
@@ -206,7 +216,12 @@ def confirm_booking(
             )
             booking.google_event_id = created["event_id"]
             booking.google_calendar_id = created["calendar_id"]
+            charge_booking(db, user_id, code, total)
             db.commit()
+        except VoiceDenied:
+            db.rollback()
+            _drop_event(created)
+            raise
         except IntegrityError:
             db.rollback()
             _drop_event(created)
@@ -220,7 +235,11 @@ def confirm_booking(
             _drop_event(created)
             raise VoiceDenied("The calendar could not be updated. Ask them to try again.") from exc
         booking = db.scalar(booking_query().where(Booking.id == booking.id))
-        return booking_payload(booking) if booking else None
+        if not booking:
+            return None
+        payload = booking_payload(booking)
+        payload["paid_inr"] = total
+        return payload
 
 
 def add_services_to_booking(user_id: int, code: str, services: list[dict]) -> dict:
@@ -371,6 +390,7 @@ def booking_for_user(user_id: int, code: str) -> dict | None:
 def cancel_booking(user_id: int, code: str) -> dict | None:
     """Cancel an upcoming appointment and mark its slot available again."""
     with SessionLocal() as db:
+        lock_wallet(db, user_id)
         booking = db.scalar(
             select(Booking)
             .where(Booking.user_id == user_id, Booking.code == code)
@@ -396,10 +416,15 @@ def cancel_booking(user_id: int, code: str) -> dict | None:
         booking.status = "cancelled"
         if slot.status == "booked":
             slot.status = "available"
+        refund_inr = refund_booking(db, user_id, code)
         db.commit()
         db.expire_all()
         loaded = db.scalar(booking_query().where(Booking.id == booking.id))
-        return booking_payload(loaded) if loaded else None
+        if not loaded:
+            return None
+        payload = booking_payload(loaded)
+        payload["wallet_refund_inr"] = refund_inr
+        return payload
 
 
 def reschedule_booking(user_id: int, code: str, new_slot_id: str) -> dict | None:

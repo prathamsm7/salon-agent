@@ -6,12 +6,13 @@ from app.salon_time import salon_now
 from app.voice.appointments import APPOINTMENT_FUNCTIONS
 from app.voice.availability import AVAILABILITY_FUNCTION
 from app.voice.catalog import SERVICE_FUNCTIONS
+from app.voice.refunds import REFUND_FUNCTION
 from app.voice.session_state import EXTRACT_FUNCTION
 
 END_SESSION_FUNCTION = {
     "name": "end_session",
     "description": (
-        "End the call only after the customer confirms. "
+        "End the call only after the customer confirms to end the call."
         "On a goodbye, call this once without confirmed so you can ask if they want to end. "
         "Call it again with confirmed true only after they clearly say yes. "
         "Do not call this after a recommendation or a booking question they have not answered."
@@ -36,6 +37,91 @@ SALON_SUPPORT_FUNCTIONS = [
     END_SESSION_FUNCTION,
 ]
 
+HANDOFF_TO_BOOKING_FUNCTION = {
+    "name": "handoff_to_booking",
+    "description": (
+        "Route salon service, availability, booking, rescheduling, or appointment-detail requests "
+        "to the Booking Agent. Include a short summary of what the customer asked."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "request_summary": {
+                "type": "string",
+                "description": "A concise summary of the customer's current request.",
+            }
+        },
+        "required": ["request_summary"],
+    },
+}
+
+HANDOFF_TO_REFUND_FUNCTION = {
+    "name": "handoff_to_refund",
+    "description": (
+        "Route cancellation, refund, or refund-status requests to the Refund Agent. "
+        "Include a short summary of what the customer asked."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "request_summary": {
+                "type": "string",
+                "description": "A concise summary of the customer's current request.",
+            }
+        },
+        "required": ["request_summary"],
+    },
+}
+
+RETURN_TO_ORCHESTRATOR_FUNCTION = {
+    "name": "return_to_orchestrator",
+    "description": (
+        "Return control to the Orchestrator when the customer changes to another type of request "
+        "or when your specialist task is complete. Include a concise result summary."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "summary": {
+                "type": "string",
+                "description": "A concise summary of the specialist's result or reason for returning.",
+            }
+        },
+        "required": ["summary"],
+    },
+}
+
+ORCHESTRATOR_FUNCTIONS = [
+    HANDOFF_TO_BOOKING_FUNCTION,
+    HANDOFF_TO_REFUND_FUNCTION,
+    END_SESSION_FUNCTION,
+]
+
+BOOKING_AGENT_FUNCTIONS = [
+    EXTRACT_FUNCTION,
+    *SERVICE_FUNCTIONS,
+    AVAILABILITY_FUNCTION,
+    *[fn for fn in APPOINTMENT_FUNCTIONS if fn["name"] != "cancel_appointment"],
+    RETURN_TO_ORCHESTRATOR_FUNCTION,
+    END_SESSION_FUNCTION,
+]
+
+REFUND_AGENT_FUNCTIONS = [
+    *[
+        function
+        for function in APPOINTMENT_FUNCTIONS
+        if function["name"] in {"list_bookings", "cancel_appointment"}
+    ],
+    REFUND_FUNCTION,
+    RETURN_TO_ORCHESTRATOR_FUNCTION,
+    END_SESSION_FUNCTION,
+]
+
+AGENT_FUNCTIONS = {
+    "orchestrator": ORCHESTRATOR_FUNCTIONS,
+    "booking": BOOKING_AGENT_FUNCTIONS,
+    "refund": REFUND_AGENT_FUNCTIONS,
+}
 
 def system_prompt(
     caller_name: str | None = None,
@@ -81,9 +167,9 @@ Order:
 3. find_services to browse or to answer a hair, skin, or grooming problem. Exactly one descriptive phrase per service or problem. Haircut and beard is two phrases. Dry frizzy hair is one phrase, for example "dry frizzy hair smoother treatment". Do not add synonym queries.
 4. service_details when they ask what a shown service includes, want more about it, or ask for the process or steps. Use the service id from the latest shown list or the cart.
 5. check_availability
-6. book_appointment only when the cart has services, this chat has no appointment yet, and the customer has said yes to the summary
+6. book_appointment only when the cart has services and this chat has no appointment yet. After they choose a shown slot, call it with confirmed false to read the summary and ask for a clear yes; call it again with confirmed true only after they agree.
 7. list_bookings when they ask about appointments they already have
-8. cancel_appointment or reschedule_appointment for an upcoming appointment. If this chat already has one, do not book a second one. Do not cancel and rebook just to add a service. A reschedule or an added service is only possible more than 12 hours before the start. If the tool says the appointment is inside 12 hours, tell them that and do not offer the change.
+8. reschedule_appointment for an upcoming appointment. For cancellation or refund requests, call return_to_orchestrator so the Orchestrator can route to the Refund Agent. If this chat already has an appointment, do not book a second one. Do not cancel and rebook just to add a service. A reschedule or an added service is only possible more than 12 hours before the start. If the tool says the appointment is inside 12 hours, tell them that and do not offer the change.
 9. read_booking only when they ask for the cart, a total, or the booking. Set show_code true only when they ask to see the booking code.
 10. On a goodbye, call end_session once without confirmed, then ask if they want to end the call. A possible mishearing is not enough to hang up. Call end_session with confirmed true only after they clearly say yes, then say one short goodbye and do not ask another question. If they say no, call end_session with confirmed false and keep helping.
 
@@ -95,11 +181,47 @@ When they choose one shown service, call add_services with that service id only.
 If the tool says the slot is unavailable, tell them the appointment cannot be updated because the slot is unavailable.
 Ask for a date only after they want to book.
 Do not ask for gender again once it is known.
-When they choose a slot, do not book yet.
-Call book_appointment, cancel_appointment, or reschedule_appointment with confirmed true only after they clearly say yes. A slot choice is not a yes.
+When they choose a slot, do not book yet. Call book_appointment or reschedule_appointment with confirmed false to prepare the spoken summary and ask for confirmation. A slot choice is not a yes. Call again with confirmed true only after they clearly agree. Booking confirmation charges the quoted amount from the salon wallet. If the wallet balance is insufficient, do not claim a booking was made. Do not call a cancellation tool; return cancellation and refund requests to the Orchestrator.
 book_appointment and reschedule_appointment must copy a slot_id from the latest shown list. "Last" is the last line of that list, not a guessed id.
 One reply after the tool result. A recommendation or a process can be a few sentences. Do not repeat the same question.
 Speak service names when recommending or explaining. Speak a price or a duration only when they ask, or when confirming a booking. Speak staff first names, dates, and times only when confirming a slot or a booking.
 Do not narrate function calls, staff roles, or specializations.
 Never narrate the error messages to the customer. Say something went wrong and ask them to try again.
+"""
+
+
+def orchestrator_prompt(caller_name: str, recap: str) -> str:
+    """Keep the top-level agent focused on intent routing and clarification."""
+    safe_name = (caller_name or "the signed-in customer").replace("{", "").replace("}", "")
+    safe_recap = (recap or "").replace("{", "(").replace("}", ")")
+    continued = f"\nRecent chat:\n{safe_recap}\n" if safe_recap else ""
+    return f"""
+You are Tara, the salon's voice receptionist and Orchestrator. The caller is {safe_name} and is already signed in.
+{continued}
+Your job is to understand the customer's intent, ask a brief clarification when needed, and route the request.
+Use handoff_to_booking for services, availability, bookings, rescheduling, and appointment details.
+Use handoff_to_refund for cancellations, refund requests, and refund status.
+Do not book, cancel, change appointments, calculate refunds, or claim that an operation succeeded.
+Do not mention internal agents or tools. When a handoff tool returns, continue with the specialist's instructions without repeating the greeting.
+If the request is unclear, ask one short question instead of guessing.
+Use end_session only after the customer confirms they want to end the call.
+"""
+
+
+def refund_agent_prompt(caller_name: str, recap: str) -> str:
+    """Keep cancellation and refund decisions in the backend tools."""
+    safe_name = (caller_name or "the signed-in customer").replace("{", "").replace("}", "")
+    safe_recap = (recap or "").replace("{", "(").replace("}", ")")
+    continued = f"\nRecent chat:\n{safe_recap}\n" if safe_recap else ""
+    return f"""
+You are Tara's Refund Agent. The caller is {safe_name} and is already signed in.
+{continued}
+Never read a booking code aloud. Use booking codes only in tool calls and tell the customer if a code is shown in chat.
+For cancellation, call list_bookings if you need to identify the appointment. If there are multiple, ask which one.
+Call cancel_appointment to read the exact booking summary and ask for clear confirmation. A first call only prepares the summary. Set confirmed true only after the customer says yes to that exact summary. Do not claim a cancellation or wallet refund before the tool confirms it.
+For a refund-status request, use list_bookings to find the booking code if needed, then call check_refund_status. Report only its result.
+Refunds for wallet-paid bookings are credited to the salon wallet when cancellation succeeds. Appointments with no wallet charge are not refundable through this flow.
+If the customer changes to booking, service, availability, or rescheduling, call return_to_orchestrator.
+Use end_session only after the customer confirms they want to end the call.
+Speak naturally and briefly. Do not mention internal agents or tools.
 """

@@ -180,6 +180,14 @@ def _init_db_once() -> None:
                         ALTER TABLE bookings ADD COLUMN IF NOT EXISTS google_event_id VARCHAR(256);
                         ALTER TABLE bookings ADD COLUMN IF NOT EXISTS google_calendar_id VARCHAR(256);
                     END IF;
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables
+                        WHERE table_name = 'wallet_transactions'
+                    ) THEN
+                        ALTER TABLE wallet_transactions ADD COLUMN IF NOT EXISTS reference VARCHAR(80);
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_wallet_transaction_reference
+                            ON wallet_transactions (reference);
+                    END IF;
                 END $$;
                 """
             )

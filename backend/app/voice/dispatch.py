@@ -13,6 +13,7 @@ from app.voice.appointments import (
 from app.voice.availability import check_availability
 from app.voice.action_log import log_action
 from app.voice.catalog import add_services, find_services, remove_services, service_details
+from app.voice.refunds import check_refund_status
 from app.voice.session_state import as_bool, extract_request
 from app.observability.langfuse_tracing import trace_tool_call
 
@@ -51,6 +52,7 @@ HANDLERS = {
     "book_appointment": book_appointment,
     "list_bookings": list_bookings,
     "cancel_appointment": cancel_appointment,
+    "check_refund_status": check_refund_status,
     "reschedule_appointment": reschedule_appointment,
     "read_booking": read_booking,
     "end_session": end_session,

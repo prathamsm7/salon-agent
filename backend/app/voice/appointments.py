@@ -13,8 +13,9 @@ from app.db.bookings import (
     user_bookings,
 )
 from app.db.errors import VoiceDenied
+from app.db.wallet import get_wallet_balance
 from app.salon_time import slot_start
-from app.voice.catalog import _catalog
+from app.voice.catalog import SERVICES_BY_ID, _catalog
 from app.voice.session_state import apply_saved_booking, as_bool
 from app.voice.text_format import format_cart, format_slots
 
@@ -91,8 +92,34 @@ def book_appointment(
     cart = session.get("selected_services") or []
     if not cart:
         return "The cart is empty. Add a service before booking."
+    user_id = session.get("user_id")
+    if not user_id:
+        return "Sign in before booking with the salon wallet."
+    priced_cart = []
+    for item in cart:
+        service = SERVICES_BY_ID.get(str(item.get("service_id") or ""))
+        if not service:
+            return "A selected service is no longer available. Search and add it again."
+        priced_cart.append(
+            {
+                "service_id": service["service_id"],
+                "name": service["name"],
+                "price_inr": int(service.get("price_inr") or 0),
+                "duration_min": int(service.get("duration_min") or 0),
+            }
+        )
+    cart = priced_cart
+    session["selected_services"] = cart
+    total = sum(item["price_inr"] for item in cart)
     if not slot_id:
         return "Which shown slot should I book?\n" + format_slots(session.get("available_slots") or [])
+    balance = get_wallet_balance(user_id)
+    if balance < total:
+        session["pending_slot_id"] = None
+        return (
+            f"The salon wallet has {balance} rupees, but this booking costs {total} rupees. "
+            "Add funds before confirming the booking."
+        )
 
     shown = {slot.get("slot_id"): slot for slot in session.get("available_slots") or []}
     if shown and slot_id not in shown:
@@ -109,12 +136,14 @@ def book_appointment(
             "Not booked yet. Read this summary aloud and ask: Shall I confirm this booking?\n"
             f"Staff: {chosen.get('staff_name')}\n"
             f"When: {chosen.get('time')} on {chosen.get('date')}\n"
-            f"Cart:\n{format_cart(cart)}"
+            f"Cart:\n{format_cart(cart)}\n"
+            f"Total: {total} rupees. Salon wallet balance: {balance} rupees. "
+            "This amount will be paid from the salon wallet after confirmation."
         )
     session["pending_slot_id"] = None
     try:
         booked = confirm_booking(
-            session.get("user_id"),
+            user_id,
             session.get("conversation_id"),
             slot_id,
             cart,
@@ -132,6 +161,7 @@ def book_appointment(
     return (
         f"Booked with {booked.get('staff_name')} "
         f"at {booked.get('time')} on {booked.get('date')}.\n"
+        f"Paid {booked.get('paid_inr', total)} rupees from the salon wallet.\n"
         f"booking_code: {booked.get('booking_id')}. {_CODE_NOTE}\n"
         f"Cart:\n{format_cart(cart)}"
     )
@@ -176,8 +206,13 @@ def cancel_appointment(
         session["booking_status"] = "cancelled"
     return (
         f"Cancelled the appointment with {cancelled.get('staff_name')} "
-        f"at {cancelled.get('time')} on {cancelled.get('date')}. The time is open again.\n"
-        f"booking_code: {code}. {_CODE_NOTE}"
+        f"at {cancelled.get('time')} on {cancelled.get('date')}. The time is open again. "
+        + (
+            f"{cancelled['wallet_refund_inr']} rupees were returned to the salon wallet.\n"
+            if cancelled.get("wallet_refund_inr")
+            else "No wallet payment was recorded for this appointment, so no wallet refund was due.\n"
+        )
+        + f"booking_code: {code}. {_CODE_NOTE}"
     )
 
 
