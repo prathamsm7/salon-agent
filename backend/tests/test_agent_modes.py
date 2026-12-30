@@ -39,6 +39,7 @@ class AgentModeTests(unittest.TestCase):
                 "list_bookings",
                 "cancel_appointment",
                 "check_refund_status",
+                "get_cancellation_policy",
                 "return_to_orchestrator",
                 "end_session",
             },

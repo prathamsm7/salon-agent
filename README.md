@@ -60,7 +60,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Fill in `DATABASE_URL`, `DEEPGRAM_API_KEY`, `JWT_SECRET`, `WALLET_ADMIN_TOKEN`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. Use a separate long random secret for `WALLET_ADMIN_TOKEN`. For sign-in mail, set the `SMTP_*` values. Leave `SMTP_HOST` empty to print codes locally in development.
+Fill in `DATABASE_URL`, `DEEPGRAM_API_KEY`, `JWT_SECRET`, `WALLET_ADMIN_TOKEN`, `UPSTASH_VECTOR_REST_URL`, and `UPSTASH_VECTOR_REST_TOKEN`. Policy questions also require `AWS_BEDROCK_KNOWLEDGE_BASE_ID`, `AWS_BEDROCK_POLICY_MODEL_ID`, and `AWS_REGION`, plus AWS credentials with `bedrock:Retrieve` and model invocation permissions. Use a separate long random secret for `WALLET_ADMIN_TOKEN`. For sign-in mail, set the `SMTP_*` values. Leave `SMTP_HOST` empty to print codes locally in development.
 
 `backend/data/slots.json` is the seed file. The API copies staff and slots into Postgres on startup and does not replace rows that are already there.
 
@@ -109,6 +109,8 @@ Gmail SMTP works from that instance. Render’s free web service blocks outbound
 
 ## Notes
 
+- Policy source files: [booking](backend/policies/booking.md), [cancellation](backend/policies/cancellation.md), and [wallet refund](backend/policies/refund.md). Upload them and their `.metadata.json` sidecar files to the S3 data source, then sync the Bedrock Knowledge Base.
+- Policy answers use `langchain-aws`: `AmazonKnowledgeBasesRetriever` filters by `topic` and `policy_version`, retrieves the policy chunks first, and `ChatBedrockConverse` generates a grounded answer. `POLICY_VERSION` must match the version in each metadata sidecar.
 - Do not commit `.env` or `.env.local`. Use the `.env.example` files.
 - `render.yaml` describes the older Render service. It no longer injects a Render Postgres URL.
 - Wallet funds are provisioned outside this voice flow; wallet top-ups and external payment processing are not implemented. Cancellations refund only bookings charged through this wallet flow. New bookings require enough wallet balance before confirmation.

@@ -1,40 +1,39 @@
-from datetime import datetime
+"""Transactional wallet-hold operations for backend workflows."""
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
-from app.db.errors import VoiceDenied
 from app.db.models_extras import WalletHold
 from app.db.session import SessionLocal
-from app.db.wallet import wallet_balance, lock_wallet
-from app.db.wallet_hold import create_wallet_hold, find_wallet_hold, release_wallet_hold, clean_expired_holds
+from app.db.wallet_hold import (
+    clean_expired_holds,
+    create_wallet_hold,
+    find_wallet_hold,
+    release_wallet_hold,
+)
 
 
 class WalletService:
-    def __init__(self) -> None:
-        pass
-
-    def reserve_funds(self, user_id: int, booking_code: str, amount_inr: int, hold_seconds: int = 600) -> None:
+    def reserve_funds(
+        self,
+        user_id: int,
+        booking_code: str,
+        operation_key: str,
+        amount_paise: int,
+        hold_seconds: int,
+    ) -> None:
         with SessionLocal() as db:
-            lock_wallet(db, user_id)
-            if find_wallet_hold(db, booking_code):
-                raise VoiceDenied("A hold already exists for this booking.")
-            hold = create_wallet_hold(db, user_id, booking_code, amount_inr, hold_seconds)
-            if not hold:
-                raise VoiceDenied("Failed to create wallet hold.")
-            current_balance = wallet_balance(db, user_id)
-            if current_balance < amount_inr:
-                release_wallet_hold(db, booking_code)
-                raise VoiceDenied("Insufficient wallet funds.")
+            create_wallet_hold(db, user_id, booking_code, operation_key, amount_paise, hold_seconds)
+            db.commit()
 
-    def release_funds(self, booking_code: str) -> int:
+    def release_funds(self, user_id: int, operation_key: str) -> None:
         with SessionLocal() as db:
-            return release_wallet_hold(db, booking_code)
+            release_wallet_hold(db, user_id, operation_key)
+            db.commit()
 
-    def get_hold(self, booking_code: str) -> WalletHold | None:
+    def get_hold(self, user_id: int, operation_key: str) -> WalletHold | None:
         with SessionLocal() as db:
-            return find_wallet_hold(db, booking_code)
+            return find_wallet_hold(db, user_id, operation_key)
 
-    def clean_expired_holds(self) -> int:
+    def clean_expired_holds(self, user_id: int) -> int:
         with SessionLocal() as db:
-            return clean_expired_holds(db)
+            count = clean_expired_holds(db, user_id)
+            db.commit()
+            return count

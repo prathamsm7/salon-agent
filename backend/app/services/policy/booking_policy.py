@@ -1,9 +1,10 @@
-import os
+"""Booking payment calculation from the effective backend policy."""
 
-def calculate_booking_advance(total_amount: int) -> int:
-    """Simple booking advance policy - 30% of total amount, minimum 100 rupees"""
-    AMOUNT_PERCENTAGE = os.environ.get("BOOKING_AMOUNT_PERCENTAGE",50)
-    AMOUNT_PERCENTAGE = int(AMOUNT_PERCENTAGE)
+from decimal import Decimal
 
-    advance = max(total_amount * AMOUNT_PERCENTAGE // 100, 100)
-    return advance
+from app.services.policy.financial_policy import FinancialPolicy
+
+
+def calculate_booking_advance(total_amount: int) -> Decimal:
+    payment_paise = FinancialPolicy.configured().booking_payment(total_amount * 100)
+    return Decimal(payment_paise) / 100

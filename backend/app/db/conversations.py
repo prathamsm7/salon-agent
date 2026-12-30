@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.db.bookings import booking_payload, booking_query
 from app.db.errors import VoiceDenied
-from app.db.models import Booking, Conversation, Message
+from app.db.models import Booking, Conversation, FinancialOperation, Message
 from app.db.session import SessionLocal
 from app.salon_time import spoken_date
 
@@ -63,10 +63,23 @@ def prepare_voice(user_id: int, user_name: str, conversation_id: int | None) -> 
                 booking_query().where(Booking.conversation_id == conversation_id)
             )
             booking = booking_payload(booking_row) if booking_row else None
-            if booking is not None and not booking["active"]:
+            if booking is not None and not booking["active"] and booking["stored_status"] != "pending":
                 raise VoiceDenied(
                     "This chat is saved with a past appointment. Read it from past bookings, or start a new chat."
                 )
+            if booking_row is not None and booking is not None:
+                operations = db.scalars(
+                    select(FinancialOperation)
+                    .where(
+                        FinancialOperation.booking_id == booking_row.id,
+                        FinancialOperation.kind.in_(["BOOKING_CREATE", "SERVICE_ADD", "RESCHEDULE"]),
+                        FinancialOperation.status.in_(["PENDING", "PROCESSING", "UNDER_REVIEW"]),
+                    )
+                    .order_by(FinancialOperation.id.desc())
+                ).all()
+                booking["pending_operations"] = {
+                    operation.kind: operation.operation_key for operation in operations
+                }
             recent_rows = list(
                 reversed(
                     db.scalars(
@@ -83,7 +96,9 @@ def prepare_voice(user_id: int, user_name: str, conversation_id: int | None) -> 
     if booking:
         service_names = ", ".join(item["name"] for item in booking["services"]) or "the saved services"
         recap_lines.append(
-            "Open appointment. Do not read its booking code aloud. "
+            ("Booking request still processing. Do not say it is confirmed. "
+             if booking["stored_status"] == "pending" else "Open appointment. ")
+            + "Do not read its booking code aloud. "
             "If they ask to see the booking code, call read_booking with show_code true. "
             f"Staff {booking['staff_name']} at {booking['time']} on {booking['date']}. "
             f"Services: {service_names}."
@@ -106,6 +121,8 @@ def _greeting(user_name: str, booking: dict | None, continuing: bool) -> str:
     name = (user_name or "").strip() or "there"
     if continuing:
         return f"Hi {name}, this is Tara. Welcome back. How can I help you?"
+    if booking and booking["stored_status"] == "pending":
+        return f"Hi {name}, this is Tara. Your booking request is still being processed."
     if booking:
         when = spoken_date(booking.get("date"))
         return (

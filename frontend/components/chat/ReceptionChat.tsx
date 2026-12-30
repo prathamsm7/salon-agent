@@ -223,10 +223,6 @@ export function ReceptionChat({
       <div className="kk-chat-workspace">
         {sidebar}
         <main className="kk-chat-main">
-          <div className="kk-chat-heading">
-            <h1>Tell us what you have <em>in mind.</em></h1>
-            <p>Talk naturally with Tara, or type a message below. We’ll help with services and appointments.</p>
-          </div>
           <section className="kk-chat-card" aria-label="Conversation with Tara">
             <div className="kk-chat-card-head">
               <div className="kk-tara-avatar">त<span className="kk-avatar-sparkle">✦</span></div>

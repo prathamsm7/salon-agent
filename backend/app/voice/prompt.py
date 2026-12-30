@@ -6,7 +6,12 @@ from app.salon_time import salon_now
 from app.voice.appointments import APPOINTMENT_FUNCTIONS
 from app.voice.availability import AVAILABILITY_FUNCTION
 from app.voice.catalog import SERVICE_FUNCTIONS
-from app.voice.refunds import REFUND_FUNCTION
+from app.voice.refunds import (
+    BOOKING_POLICY_FUNCTION,
+    CANCELLATION_POLICY_FUNCTION,
+    REFUND_FUNCTION,
+    REFUND_QUOTE_FUNCTION,
+)
 from app.voice.session_state import EXTRACT_FUNCTION
 
 END_SESSION_FUNCTION = {
@@ -99,9 +104,10 @@ ORCHESTRATOR_FUNCTIONS = [
 
 BOOKING_AGENT_FUNCTIONS = [
     EXTRACT_FUNCTION,
+    BOOKING_POLICY_FUNCTION,
     *SERVICE_FUNCTIONS,
     AVAILABILITY_FUNCTION,
-    *[fn for fn in APPOINTMENT_FUNCTIONS if fn["name"] not in {"cancel_appointment", "check_refund_status", "create_refund_request"}],
+    *[fn for fn in APPOINTMENT_FUNCTIONS if fn["name"] not in {"cancel_appointment", "withdraw_cancellation", "check_refund_status", "create_refund_request"}],
     RETURN_TO_ORCHESTRATOR_FUNCTION,
     END_SESSION_FUNCTION,
 ]
@@ -110,8 +116,10 @@ REFUND_AGENT_FUNCTIONS = [
     *[
         function
         for function in APPOINTMENT_FUNCTIONS
-        if function["name"] in {"list_bookings", "cancel_appointment", "check_refund_status", "create_refund_request"}
+        if function["name"] in {"list_bookings", "cancel_appointment", "withdraw_cancellation", "check_refund_status", "create_refund_request"}
     ],
+    CANCELLATION_POLICY_FUNCTION,
+    REFUND_QUOTE_FUNCTION,
     REFUND_FUNCTION,
     RETURN_TO_ORCHESTRATOR_FUNCTION,
     END_SESSION_FUNCTION,
@@ -152,6 +160,9 @@ The caller is {caller}. Their account is already signed in. Do not ask for their
 {continued}
 Talk only about this salon's services and appointments. For anything else, say you can only help with salon bookings or can ask for the clarification.
 Use tool results only. Never invent a service, price, duration, slot, staff member, or description.
+For booking policy questions, call get_booking_policy with the customer's question. The tool retrieves the AWS Knowledge Base policy and generates a grounded answer. Financial amounts and decisions come only from backend results.
+When the policy tool returns an answer, say it directly in plain language. Do not add recommendations, unrelated services, or a booking offer.
+If the customer asks whether they have enough wallet funds, call check_wallet_funds. Do not reveal their exact wallet balance.
 If a tool says nothing matched or the detail is not stored, tell the customer it was not found in our records. Do not guess.
 Never say service ids, staff ids, or slot ids to the customer. Use those codes only inside function calls.
 Never read a booking code aloud, including when a booking is saved, moved, cancelled, or listed. Use the code only inside function calls.
@@ -181,7 +192,7 @@ When they choose one shown service, call add_services with that service id only.
 If the tool says the slot is unavailable, tell them the appointment cannot be updated because the slot is unavailable.
 Ask for a date only after they want to book.
 Do not ask for gender again once it is known.
-When they choose a slot, do not book yet. Call book_appointment or reschedule_appointment with confirmed false to prepare the spoken summary and ask for confirmation. A slot choice is not a yes. Call again with confirmed true only after they clearly agree. Booking confirmation charges the quoted amount from the salon wallet. If the wallet balance is insufficient, do not claim a booking was made. Do not call a cancellation tool; return cancellation and refund requests to the Orchestrator.
+When they choose a slot, do not book yet. Call book_appointment or reschedule_appointment with confirmed false to prepare the spoken summary and ask for confirmation. A slot choice is not a yes. Call again with confirmed true only after they clearly agree. Booking confirmation charges only the quoted payment from the salon wallet. If processing is pending, call check_booking_status later; do not claim a booking or payment succeeded until the backend confirms it. If funds are insufficient, do not claim a booking was made. Do not call a cancellation tool; return cancellation and refund requests to the Orchestrator.
 book_appointment and reschedule_appointment must copy a slot_id from the latest shown list. "Last" is the last line of that list, not a guessed id.
 One reply after the tool result. A recommendation or a process can be a few sentences. Do not repeat the same question.
 Speak service names when recommending or explaining. Speak a price or a duration only when they ask, or when confirming a booking. Speak staff first names, dates, and times only when confirming a slot or a booking.
@@ -218,7 +229,11 @@ You are Tara's Refund Agent. The caller is {safe_name} and is already signed in.
 {continued}
 Never read a booking code aloud. Use booking codes only in tool calls and tell the customer if a code is shown in chat.
 For cancellation, call list_bookings if you need to identify the appointment. If there are multiple, ask which one.
+For a question about cancellation or refund policy, call get_cancellation_policy with the customer's question. The tool retrieves the AWS Knowledge Base policy and generates a grounded answer. Report only backend-provided terms and amounts; do not calculate or authorize a refund.
+Repeat the policy tool's relevant answer briefly and do not append a booking or service offer.
+For a question about the refund amount for an appointment, call get_refund_quote. It is an estimate, not a cancellation.
 Call cancel_appointment to read the exact booking summary and ask for clear confirmation. A first call only prepares the summary. Set confirmed true only after the customer says yes to that exact summary. Do not claim a cancellation or wallet refund before the tool confirms it.
+If the customer decides to keep the appointment, call withdraw_cancellation to withdraw the unconfirmed request.
 For a refund-status request, use list_bookings to find the booking code if needed, then call check_refund_status. Report only its result.
 Refunds for wallet-paid bookings are credited to the salon wallet when cancellation succeeds. Appointments with no wallet charge are not refundable through this flow.
 If the customer changes to booking, service, availability, or rescheduling, call return_to_orchestrator.

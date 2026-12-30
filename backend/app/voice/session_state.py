@@ -54,6 +54,10 @@ def apply_saved_booking(session: dict, booking: dict | None) -> None:
     session["date"] = booking["date"]
     session["time"] = booking["time"]
     session["preferred_staff"] = booking["staff_name"]
+    operations = booking.get("pending_operations") or {}
+    session["booking_operation_key"] = operations.get("BOOKING_CREATE")
+    session["service_operation_key"] = operations.get("SERVICE_ADD")
+    session["reschedule_operation_key"] = operations.get("RESCHEDULE")
     if booking.get("services"):
         session["selected_services"] = booking["services"]
 

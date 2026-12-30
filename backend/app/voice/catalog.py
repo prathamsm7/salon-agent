@@ -336,7 +336,8 @@ SERVICE_FUNCTIONS = [
         "description": (
             "Add one chosen service. For a new booking this updates the cart. "
             "For an appointment they already have, the calendar is checked first and the appointment "
-            "changes only when the longer visit fits. "
+            "changes only when the longer visit fits. First obtain a quote with confirmed false; "
+            "call again with confirmed true only after explicit agreement to that exact quote. "
             "Call only after the customer picks a shown option or asks to add that service. "
             "Do not call this for a recommendation, an explanation, a browse, or a question. "
             "Copy only the chosen ids from the latest shown list. "
@@ -346,6 +347,10 @@ SERVICE_FUNCTIONS = [
             "type": "object",
             "properties": {
                 "service_ids": {"type": "array", "items": {"type": "string"}},
+                "confirmed": {
+                    "type": "boolean",
+                    "description": "True only after the customer explicitly agrees to the quoted change.",
+                },
                 "booking_id": {
                     "type": "string",
                     "description": "booking_code when they chose one of several upcoming appointments.",

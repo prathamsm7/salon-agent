@@ -5,15 +5,25 @@ from __future__ import annotations
 from app.voice.appointments import (
     book_appointment,
     cancel_appointment,
+    check_wallet_funds,
+    check_booking_status,
+    check_reschedule_status,
+    check_service_update_status,
     extend_booked_services,
     list_bookings,
     read_booking,
     reschedule_appointment,
+    withdraw_cancellation_request,
 )
 from app.voice.availability import check_availability
 from app.voice.action_log import log_action
 from app.voice.catalog import add_services, find_services, remove_services, service_details
-from app.voice.refunds import check_refund_status
+from app.voice.refunds import (
+    check_refund_status,
+    get_booking_policy,
+    get_cancellation_policy,
+    get_refund_quote,
+)
 from app.voice.session_state import as_bool, extract_request
 from app.observability.langfuse_tracing import trace_tool_call
 
@@ -38,7 +48,9 @@ def end_session(session: dict, confirmed: bool = False, **_kwargs: object) -> st
 def _add_services(session: dict, service_ids: list[str] | None = None, booking_id: str | None = None, **kwargs) -> str:
     """A booked appointment is checked on the calendar before it is changed."""
     if booking_id or (session.get("booking_id") and session.get("booking_status") == "confirmed"):
-        return extend_booked_services(session, service_ids, booking_id)
+        return extend_booked_services(
+            session, service_ids, booking_id, confirmed=kwargs.get("confirmed", False)
+        )
     return add_services(session, service_ids, **kwargs)
 
 
@@ -50,9 +62,17 @@ HANDLERS = {
     "service_details": service_details,
     "check_availability": check_availability,
     "book_appointment": book_appointment,
+    "check_wallet_funds": check_wallet_funds,
+    "check_booking_status": check_booking_status,
+    "check_reschedule_status": check_reschedule_status,
+    "check_service_update_status": check_service_update_status,
     "list_bookings": list_bookings,
     "cancel_appointment": cancel_appointment,
+    "withdraw_cancellation": withdraw_cancellation_request,
     "check_refund_status": check_refund_status,
+    "get_cancellation_policy": get_cancellation_policy,
+    "get_booking_policy": get_booking_policy,
+    "get_refund_quote": get_refund_quote,
     "reschedule_appointment": reschedule_appointment,
     "read_booking": read_booking,
     "end_session": end_session,
