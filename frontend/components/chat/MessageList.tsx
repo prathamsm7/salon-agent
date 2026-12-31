@@ -6,16 +6,20 @@ import type { ChatMessage } from "@/components/chat/types";
 
 const suggestions = ["Explore haircut options", "Find beard styling", "Book an evening slot"];
 
-type MessageListProps = { messages: ChatMessage[]; emptyHint?: string };
+type MessageListProps = {
+  messages: ChatMessage[];
+  emptyHint?: string;
+  activity?: string | null;
+};
 
-export function MessageList({ messages, emptyHint }: MessageListProps) {
+export function MessageList({ messages, emptyHint, activity }: MessageListProps) {
   const transcriptRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const node = transcriptRef.current;
     if (!node) return;
     node.scrollTo({ top: node.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+  }, [messages, activity]);
 
   return (
     <div ref={transcriptRef} data-transcript className="kk-message-list" aria-live="polite" aria-relevant="additions text">
@@ -32,6 +36,15 @@ export function MessageList({ messages, emptyHint }: MessageListProps) {
       ) : (
         <div className="kk-message-stack">
           {messages.map((message, index) => <ChatMessageBubble key={`${message.role}-${index}`} message={message} />)}
+          {activity && (
+            <div className="kk-activity-row" role="status" aria-live="polite">
+              <span className="kk-message-avatar" aria-hidden="true">त</span>
+              <span className="kk-activity-bubble">
+                <span className="kk-activity-dots" aria-hidden="true"><i /><i /><i /></span>
+                {activity}…
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

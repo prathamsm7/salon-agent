@@ -4,6 +4,7 @@ export type VoiceHandlers = {
   onStatus: (state: VoiceStatus) => void;
   onTranscript: (role: "user" | "assistant", content: string) => void;
   onChoiceList?: (content: string) => void;
+  onActivity?: (message: string | null) => void;
   onError: (message: string) => void;
   onMic: (enabled: boolean) => void;
   onConversation?: (id: number) => void;
@@ -307,6 +308,7 @@ export function connectVoice(
       content?: string;
       value?: boolean;
       message?: string;
+      active?: boolean;
       id?: number;
     };
 
@@ -357,6 +359,12 @@ export function connectVoice(
     }
     if (message.type === "choice_list" && message.content) {
       handlers.onChoiceList?.(message.content);
+      return;
+    }
+    if (message.type === "activity") {
+      handlers.onActivity?.(
+        message.active && message.message ? message.message : null,
+      );
       return;
     }
     if (message.type === "error" && message.message) {

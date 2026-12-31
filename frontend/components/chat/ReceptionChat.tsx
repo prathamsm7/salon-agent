@@ -28,8 +28,8 @@ type ReceptionChatProps = {
   sidebar?: ReactNode;
 };
 
-function ConnectionStatus({ status, micOn }: { status: SessionStatus; micOn: boolean }) {
-  const label = statusLabel(status, micOn);
+function ConnectionStatus({ status, micOn, activity }: { status: SessionStatus; micOn: boolean; activity: string | null }) {
+  const label = activity || statusLabel(status, micOn);
   const state = status === "live"
     ? (micOn ? "listening" : "connected")
     : status === "speaking"
@@ -37,7 +37,8 @@ function ConnectionStatus({ status, micOn }: { status: SessionStatus; micOn: boo
       : status === "connecting" || status === "checking-mic"
         ? "connecting"
         : "idle";
-  const title = state === "listening" ? "Line is open"
+  const title = activity ? activity
+    : state === "listening" ? "Line is open"
     : state === "connected" ? "Connected"
       : state === "speaking" ? "Tara is speaking"
         : state === "connecting" ? "Getting things ready"
@@ -69,6 +70,7 @@ export function ReceptionChat({
   const [status, setStatus] = useState<SessionStatus>("idle");
   const [micOn, setMicOn] = useState(false);
   const [error, setError] = useState("");
+  const [activity, setActivity] = useState<string | null>(null);
   const [ready, setReady] = useState(mode === "new");
   const voiceRef = useRef<VoiceSession | null>(null);
   const micRef = useRef<LiveMic | null>(null);
@@ -91,6 +93,7 @@ export function ReceptionChat({
     let cancelled = false;
     setReady(false);
     setError("");
+    setActivity(null);
     fetchMessages(token, conversationId)
       .then((result) => {
         if (cancelled) return;
@@ -114,6 +117,7 @@ export function ReceptionChat({
     const id = sessionId.current + 1;
     sessionId.current = id;
     setError("");
+    setActivity(null);
     setMicOn(false);
     setStatus("checking-mic");
 
@@ -140,7 +144,9 @@ export function ReceptionChat({
         onStatus: (next) => {
           if (sessionId.current !== id) return;
           setStatus(next);
+          if (next === "speaking") setActivity(null);
           if (next === "live") {
+            setActivity(null);
             setMessages((previous) =>
               previous.map((message) =>
                 message.pending && message.role === "assistant"
@@ -150,13 +156,19 @@ export function ReceptionChat({
             );
           }
           if (next === "idle") {
+            setActivity(null);
             voiceRef.current = null;
             onBookingsChanged();
           }
         },
         onTranscript: (role, content) => {
           if (sessionId.current !== id) return;
+          if (role === "assistant") setActivity(null);
           setMessages((previous) => appendTranscript(previous, role, content));
+        },
+        onActivity: (message) => {
+          if (sessionId.current !== id) return;
+          setActivity(message);
         },
         onChoiceList: (content) => {
           if (sessionId.current !== id) return;
@@ -164,6 +176,7 @@ export function ReceptionChat({
         },
         onError: (message) => {
           if (sessionId.current !== id) return;
+          setActivity(null);
           setError(message);
         },
         onMic: (enabled) => {
@@ -188,6 +201,7 @@ export function ReceptionChat({
     micRef.current = null;
     setMicOn(false);
     setStatus("idle");
+    setActivity(null);
     onBookingsChanged();
   }
 
@@ -227,9 +241,9 @@ export function ReceptionChat({
             <div className="kk-chat-card-head">
               <div className="kk-tara-avatar">त<span className="kk-avatar-sparkle">✦</span></div>
               <div className="kk-card-head-copy"><strong>Tara</strong><span>Virtual salon receptionist</span></div>
-              <ConnectionStatus status={status} micOn={micOn} />
+              <ConnectionStatus status={status} micOn={micOn} activity={activity} />
             </div>
-            <MessageList messages={messages} emptyHint={emptyHint} />
+            <MessageList messages={messages} emptyHint={emptyHint} activity={activity} />
             {readOnly ? (
               <p className="kk-past-note">
                 {error || "Past appointments stay here to read. Start a new chat to book again."}
@@ -240,6 +254,7 @@ export function ReceptionChat({
                 micOn={micOn}
                 input={input}
                 error={error}
+                activity={activity}
                 startLabel={startLabel}
                 canStart={ready}
                 onInputChange={setInput}

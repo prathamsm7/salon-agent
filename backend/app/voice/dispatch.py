@@ -28,6 +28,7 @@ from app.voice.refunds import (
 )
 from app.voice.session_state import as_bool, extract_request
 from app.observability.langfuse_tracing import trace_tool_call
+from app.db.bookings import ALLOW_EXISTING_BOOKING_SERVICE_ADDITIONS
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -51,8 +52,16 @@ def end_session(session: dict, confirmed: bool = False, **_kwargs: object) -> st
 
 
 def _add_services(session: dict, service_ids: list[str] | None = None, booking_id: str | None = None, **kwargs) -> str:
-    """A booked appointment is checked on the calendar before it is changed."""
+    """Add to a new cart, or reject existing-booking additions while disabled."""
     if booking_id or (session.get("booking_id") and session.get("booking_status") == "confirmed"):
+        if not ALLOW_EXISTING_BOOKING_SERVICE_ADDITIONS:
+            session["pending_service_add"] = None
+            session["service_operation_key"] = None
+            return (
+                "New services cannot be added to an existing appointment right now. "
+                "The appointment remains unchanged. Tell the customer to contact the "
+                "salon for help with this change; do not offer to confirm or process it."
+            )
         return extend_booked_services(
             session, service_ids, booking_id, confirmed=kwargs.get("confirmed", False)
         )

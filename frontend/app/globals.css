@@ -149,6 +149,13 @@ a { color: inherit; }
 .kk-message-content { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; line-height:1.8; }
 .kk-message-pending { display:flex; align-items:center; gap:6px; margin-top:8px; color:#a38b77; font-size:9px; }
 .kk-message-pending i { width:5px; height:5px; border-radius:50%; background:#b7784a; animation:kk-pulse 1.5s infinite; }
+.kk-activity-row { display:flex; align-items:center; gap:9px; }
+.kk-activity-bubble { display:inline-flex; align-items:center; gap:9px; border:1px solid #e9ddd0; border-radius:17px 17px 17px 5px; background:#fffaf4; padding:10px 13px; color:#8a6d58; font-size:10px; }
+.kk-activity-dots { display:inline-flex; gap:3px; }
+.kk-activity-dots i { width:4px; height:4px; border-radius:50%; background:#b7784a; animation:kk-activity-bounce 1.1s ease-in-out infinite; }
+.kk-activity-dots i:nth-child(2) { animation-delay:.14s; }
+.kk-activity-dots i:nth-child(3) { animation-delay:.28s; }
+@keyframes kk-activity-bounce { 0%,60%,100% { transform:translateY(0); opacity:.45; } 30% { transform:translateY(-3px); opacity:1; } }
 .kk-chat-composer { flex-shrink:0; border-top:1px solid #eee2d5; background:rgba(250,245,238,.92); padding:15px 19px 16px; }
 .kk-error-message { display:flex; align-items:flex-start; gap:8px; margin:0 0 12px; border:1px solid #f0c9bd; border-radius:12px; background:#fff0eb; padding:10px 12px; color:#8e3828; font-size:11px; line-height:1.6; }
 .kk-error-message span { display:grid; place-items:center; width:17px; height:17px; flex-shrink:0; border-radius:50%; background:#f5d8ce; font-size:10px; font-weight:700; }

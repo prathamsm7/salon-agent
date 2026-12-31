@@ -35,6 +35,8 @@ _LOCKED = (
     "Tell the customer the change has to be made more than 12 hours before the start."
 )
 
+ALLOW_EXISTING_BOOKING_SERVICE_ADDITIONS = False
+
 
 def booking_query():
     """Load an appointment with its services, slot, and stylist in one query."""
@@ -293,6 +295,10 @@ def add_services_to_booking(
     expected_total_paise: int,
 ) -> dict:
     """Reserve the confirmed incremental payment and queue the calendar extension."""
+    if not ALLOW_EXISTING_BOOKING_SERVICE_ADDITIONS:
+        raise VoiceDenied(
+            "New services cannot be added to an existing appointment right now."
+        )
     from app.voice.catalog import SERVICES_BY_ID
 
     canonical = []
@@ -431,6 +437,8 @@ def user_bookings(user_id: int) -> dict:
     past = []
     for booking in rows:
         payload = booking_payload(booking)
+        captured, refunded = booking_payment_totals(db, user_id, booking.code)
+        payload["paid_paise"] = captured - refunded
         if payload["active"] or payload["stored_status"] == "pending":
             active.append(payload)
         else:

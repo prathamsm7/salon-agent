@@ -109,21 +109,27 @@ class AgentModeTests(unittest.TestCase):
                 "orchestrator",
                 function("handoff_to_refund", {"request_summary": "Cancel my appointment"}),
             )
-            self.assertEqual(session._active_agent_role, "refund")
+            self.assertEqual(session._active_agent_role, "orchestrator")
             self.assertEqual(len(agent.updates), 1)
-            self.assertEqual(agent.responses[-1].name, "handoff_to_refund")
+            self.assertEqual(agent.responses, [])
             self.assertEqual(session._pending_agent_role, "refund")
             session._on_message_inner(SimpleNamespace(type="ThinkUpdated"))
+            self.assertEqual(session._active_agent_role, "refund")
+            self.assertEqual(agent.responses[-1].name, "handoff_to_refund")
             self.assertIsNone(session._pending_agent_role)
 
             session._handle_function_call(
                 "refund",
                 function("return_to_orchestrator", {"summary": "Cancellation status confirmed"}),
             )
-            self.assertEqual(session._active_agent_role, "orchestrator")
+            self.assertEqual(session._active_agent_role, "refund")
             self.assertEqual(len(agent.updates), 2)
+            self.assertEqual(agent.responses[-1].name, "handoff_to_refund")
+            self.assertEqual(session._pending_agent_role, "orchestrator")
             session._on_message_inner(SimpleNamespace(type="ThinkUpdated"))
+            self.assertEqual(session._active_agent_role, "orchestrator")
             self.assertIsNone(session._pending_agent_role)
+            self.assertEqual(agent.responses[-1].name, "return_to_orchestrator")
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ type ChatComposerProps = {
   micOn: boolean;
   input: string;
   error: string;
+  activity: string | null;
   startLabel?: string;
   canStart?: boolean;
   onInputChange: (value: string) => void;
@@ -25,7 +26,7 @@ function StopIcon() {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>;
 }
 
-export function ChatComposer({ status, micOn, input, error, startLabel = "Start talking with Tara", canStart = true, onInputChange, onStart, onEnd, onSend }: ChatComposerProps) {
+export function ChatComposer({ status, micOn, input, error, activity, startLabel = "Start talking with Tara", canStart = true, onInputChange, onStart, onEnd, onSend }: ChatComposerProps) {
   const sessionOpen = status === "live" || status === "speaking";
   const busy = status === "connecting" || status === "checking-mic";
 
@@ -51,8 +52,8 @@ export function ChatComposer({ status, micOn, input, error, startLabel = "Start 
       ) : (
         <form className="kk-live-composer" onSubmit={(event) => { event.preventDefault(); onSend(); }}>
           <div className="kk-live-status-row">
-            <span className={`kk-listening-pill ${status === "speaking" ? "is-speaking" : ""}`}>
-              <span className="kk-live-dot" />{status === "speaking" ? "Tara is speaking · mic stays on" : micOn ? "Listening to you" : "Voice connected"}
+            <span className={`kk-listening-pill ${status === "speaking" || activity ? "is-speaking" : ""}`}>
+              <span className="kk-live-dot" />{activity ? `${activity}…` : status === "speaking" ? "Tara is speaking · mic stays on" : micOn ? "Listening to you" : "Voice connected"}
             </span>
             <button type="button" className="kk-end-button" onClick={onEnd}><StopIcon /> End session</button>
           </div>

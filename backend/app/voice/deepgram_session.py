@@ -64,6 +64,33 @@ IDLE_SECONDS = 180
 GOODBYE_LINE = "I'll let you go for now. Call again whenever you'd like."
 logger = logging.getLogger("uvicorn.error")
 
+_TOOL_ACTIVITY = {
+    "find_services": "Looking for services",
+    "service_details": "Checking service details",
+    "check_availability": "Checking the salon calendar",
+    "book_appointment": "Checking your booking",
+    "check_booking_status": "Checking your booking status",
+    "reschedule_appointment": "Checking appointment availability",
+    "check_reschedule_status": "Checking your reschedule status",
+    "list_bookings": "Checking your appointments",
+    "read_booking": "Checking your booking details",
+    "check_wallet_funds": "Checking wallet funds",
+    "add_services": "Checking your service update",
+    "check_service_update_status": "Checking your service update",
+    "remove_services": "Updating your service selection",
+    "get_booking_policy": "Checking the booking policy",
+    "get_cancellation_policy": "Checking the cancellation policy",
+    "get_refund_quote": "Checking your refund estimate",
+    "check_refund_status": "Checking your refund status",
+    "cancel_appointment": "Checking cancellation details",
+    "withdraw_cancellation": "Updating your cancellation request",
+}
+
+
+def tool_activity_message(name: str) -> str | None:
+    """Return customer-safe progress text for a potentially slow function call."""
+    return _TOOL_ACTIVITY.get(name)
+
 
 class DeepgramSalonSession:
     def __init__(
@@ -94,6 +121,7 @@ class DeepgramSalonSession:
         apply_saved_booking(self.salon, booking)
         self._active_agent_role: AgentRole = "orchestrator"
         self._pending_agent_role: AgentRole | None = None
+        self._deferred_function_response: AgentV1SendFunctionCallResponse | None = None
         self._think_update_deadline: float | None = None
         self._open = True
         self._settings_applied = threading.Event()
@@ -256,6 +284,12 @@ class DeepgramSalonSession:
                     self._active_agent_role = self._pending_agent_role
                     self._pending_agent_role = None
                     self._think_update_deadline = None
+                    deferred = self._deferred_function_response
+                    self._deferred_function_response = None
+                else:
+                    deferred = None
+                if deferred and self.agent:
+                    self.agent.send_function_call_response(deferred)
             logger.info(
                 "Voice agent think settings updated conversation=%s agent=%s",
                 self.conversation_id,
@@ -281,6 +315,14 @@ class DeepgramSalonSession:
             self._note_activity()
             if not self._agent_speaking and self._tools_in_flight == 0:
                 self._quiet_since = time.monotonic()
+                self._emit(
+                    "json",
+                    {
+                        "type": "activity",
+                        "active": True,
+                        "message": "Thinking through your request",
+                    },
+                )
             content = getattr(message, "content", "") or ""
             if content:
                 logger.info(
@@ -316,7 +358,19 @@ class DeepgramSalonSession:
                 self._startup_error = str(description)
                 self._settings_applied.set()
             trace_session_error(self.salon, str(description))
-            self._emit("json", {"type": "error", "message": str(description)})
+            if "non-existent function" in str(description).lower():
+                customer_message = "Tara is refreshing that request. Please try again."
+            else:
+                customer_message = "Something interrupted the voice request. Please try again."
+            self._emit("json", {"type": "error", "message": customer_message})
+            self._emit(
+                "json",
+                {
+                    "type": "activity",
+                    "active": False,
+                    "message": "",
+                },
+            )
             self._emit("json", {"type": "speaking", "value": False})
             self._flush_choice_list()
 
@@ -391,17 +445,19 @@ class DeepgramSalonSession:
         if choice_list:
             # Show after Tara's spoken reply so the chat order is reply, then options.
             self._pending_choice_list = choice_list
+        response = AgentV1SendFunctionCallResponse(
+            type="FunctionCallResponse",
+            id=fn.id,
+            name=fn.name,
+            content=content if isinstance(content, str) else json.dumps(content),
+        )
         with self._send_lock:
             if not self.agent:
                 return
-            self.agent.send_function_call_response(
-                AgentV1SendFunctionCallResponse(
-                    type="FunctionCallResponse",
-                    id=fn.id,
-                    name=fn.name,
-                    content=content if isinstance(content, str) else json.dumps(content),
-                )
-            )
+            if transition:
+                self._deferred_function_response = response
+            else:
+                self.agent.send_function_call_response(response)
         logger.info(
             "Voice function response sent conversation=%s agent=%s function=%s",
             self.conversation_id,
@@ -421,7 +477,6 @@ class DeepgramSalonSession:
                 raise RuntimeError("The voice agent connection is not available.")
             previous = self._active_agent_role
             self._pending_agent_role = role
-            self._active_agent_role = role
             self._think_update_deadline = time.monotonic() + 10
             try:
                 self.agent.send_update_think(
@@ -434,7 +489,6 @@ class DeepgramSalonSession:
                     )
                 )
             except Exception:
-                self._active_agent_role = previous
                 self._pending_agent_role = None
                 self._think_update_deadline = None
                 raise
@@ -457,6 +511,16 @@ class DeepgramSalonSession:
                 return
             role, fn = work
             try:
+                activity = tool_activity_message(fn.name)
+                if activity:
+                    self._emit(
+                        "json",
+                        {
+                            "type": "activity",
+                            "active": True,
+                            "message": activity,
+                        },
+                    )
                 self._handle_function_call(role, fn)
             except Exception:
                 logger.exception(
@@ -478,6 +542,15 @@ class DeepgramSalonSession:
                     self._tools_in_flight = max(0, self._tools_in_flight - 1)
                     still_working = self._tools_in_flight > 0
                 self._note_activity()
+                if not still_working:
+                    self._emit(
+                        "json",
+                        {
+                            "type": "activity",
+                            "active": False,
+                            "message": "",
+                        },
+                    )
                 if not still_working and not self._agent_speaking and self._open:
                     # The guest's wait starts when the work finishes, not when they last spoke.
                     self._quiet_since = time.monotonic()

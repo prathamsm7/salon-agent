@@ -40,9 +40,20 @@ def _format_saved(items: list[dict], label: str) -> str:
     lines = [f"{label}:"]
     for index, item in enumerate(items, start=1):
         services = ", ".join(service["name"] for service in item["services"]) or "saved services"
+        financial = ""
+        total_paise = item.get("total_paise")
+        paid_paise = item.get("paid_paise")
+        if type(total_paise) is int and total_paise >= 0 and type(paid_paise) is int:
+            remaining_paise = max(0, total_paise - paid_paise)
+            financial = (
+                f"\n   Total: {_rupees(total_paise)} rupees. "
+                f"Paid: {_rupees(paid_paise)} rupees."
+            )
+            if item.get("status") == "confirmed" or item.get("stored_status") == "pending":
+                financial += f" Remaining at the salon: {_rupees(remaining_paise)} rupees."
         lines.append(
             f"{index}. {item['staff_name']} at {item['time']} on {item['date']} — {services} ({item['status']})\n"
-            f"   booking_code: {item['booking_id']}. {_CODE_NOTE}"
+            f"   booking_code: {item['booking_id']}. {_CODE_NOTE}{financial}"
         )
     return "\n".join(lines)
 
@@ -640,26 +651,52 @@ def check_service_update_status(session: dict, **_) -> str:
 def read_booking(session: dict, show_code: bool = False, **_) -> str:
     """Read the cart and any appointment on this call. Changes nothing."""
     code = session.get("booking_id")
+    user_id = session.get("user_id")
+    current = booking_for_user(user_id, code) if user_id and code else None
+    if current:
+        session["selected_services"] = current.get("services") or []
+        session["date"] = current.get("date")
+        session["time"] = current.get("time")
+        session["preferred_staff"] = current.get("staff_name")
     if as_bool(show_code):
         if not code:
             return (
                 "This chat has no booking code. "
                 "If they have other appointments, call list_bookings with show_code true."
             )
-        staff = session.get("preferred_staff") or "Appointment"
-        when = f"{session.get('time')} on {session.get('date')}"
+        staff = (current or {}).get("staff_name") or session.get("preferred_staff") or "Appointment"
+        when = (
+            f"{(current or {}).get('time') or session.get('time')} on "
+            f"{(current or {}).get('date') or session.get('date')}"
+        )
         _show_codes(session, [(f"{staff} at {when}", code)])
         return (
             "The booking code is on the screen. Do not read the code aloud. "
             "Tell the customer they can see it in the chat."
         )
+    if not current:
+        return (
+            f"Cart:\n{format_cart(session.get('selected_services') or [])}\n\n"
+            f"Date: {session.get('date')}\n"
+            f"Time: {session.get('time')}\n"
+            f"Staff: {session.get('preferred_staff')}\n\n"
+            f"Shown slots:\n{format_slots(session.get('available_slots') or [])}\n\n"
+            f"Booking status: {session.get('booking_status') or 'none'}\n"
+            f"booking_code: {code}. {_CODE_NOTE}"
+        )
+    total_paise = current.get("total_paise")
+    paid_paise = current.get("paid_paise")
+    if type(total_paise) is not int or type(paid_paise) is not int:
+        return "The booking financial details need review. Do not guess a total or payment."
     return (
         f"Cart:\n{format_cart(session.get('selected_services') or [])}\n\n"
-        f"Date: {session.get('date')}\n"
-        f"Time: {session.get('time')}\n"
-        f"Staff: {session.get('preferred_staff')}\n\n"
-        f"Shown slots:\n{format_slots(session.get('available_slots') or [])}\n\n"
-        f"Booking status: {session.get('booking_status') or 'none'}\n"
+        f"Date: {current.get('date')}\n"
+        f"Time: {current.get('time')}\n"
+        f"Staff: {current.get('staff_name')}\n"
+        f"Total: {_rupees(total_paise)} rupees.\n"
+        f"Paid: {_rupees(paid_paise)} rupees.\n"
+        f"Remaining at the salon: {_rupees(max(0, total_paise - paid_paise))} rupees.\n"
+        f"Booking status: {current.get('status') or 'none'}\n"
         f"booking_code: {code}. {_CODE_NOTE}"
     )
 
@@ -716,7 +753,8 @@ APPOINTMENT_FUNCTIONS = [
     {
         "name": "read_booking",
         "description": (
-            "Read cart, date, time, staff, shown slots, and booking. Changes nothing. "
+            "Read the current stored cart, date, time, staff, total, paid amount, "
+            "remaining amount, and booking status. Changes nothing. "
             "Set show_code true only when the customer asks to see the booking code. "
             "That puts the code on screen. Never read the code aloud."
         ),
