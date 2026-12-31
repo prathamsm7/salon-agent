@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from upstash_vector import Index, Vector
+from upstash_vector.types import FusionAlgorithm, QueryMode, WeightingStrategy
 
 from app.voice.session_state import set_choice_list
 from app.voice.text_format import format_cart, format_options
@@ -26,6 +28,7 @@ CATALOG_HASH_PATH = DATA_DIR / ".catalog_index_hash"
 _index_lock = threading.Lock()
 _vector_index: Index | None = None
 _index_ready = False
+logger = logging.getLogger("uvicorn.error")
 
 SERVICES_BY_ID = {
     service["service_id"]: service
@@ -106,34 +109,41 @@ def ensure_services_indexed() -> None:
     with _index_lock:
         if _index_ready:
             return
-        index = get_vector_index()
-        services = list(SERVICES_BY_ID.values())
-        digest = _catalog_hash()
-        stored = CATALOG_HASH_PATH.read_text(encoding="utf-8").strip() if CATALOG_HASH_PATH.exists() else ""
-        info = index.info()
-        if stored != digest or getattr(info, "vector_count", 0) < len(services):
-            vectors = [
-                Vector(
-                    id=service["service_id"],
-                    data=service.get("embedding_text") or service.get("description") or service["name"],
-                    metadata=_service_metadata(service),
-                )
-                for service in services
-                if service.get("service_id")
-            ]
-            index.upsert(vectors=vectors)
-            deadline = time.time() + 30
-            while time.time() < deadline:
-                pending = getattr(index.info(), "pending_vector_count", 0)
-                if not pending:
-                    break
-                time.sleep(1)
-            CATALOG_HASH_PATH.write_text(digest + "\n", encoding="utf-8")
+        try:
+            index = get_vector_index()
+            services = list(SERVICES_BY_ID.values())
+            digest = _catalog_hash()
+            stored = CATALOG_HASH_PATH.read_text(encoding="utf-8").strip() if CATALOG_HASH_PATH.exists() else ""
+            info = index.info()
+            if stored != digest or getattr(info, "vector_count", 0) < len(services):
+                vectors = [
+                    Vector(
+                        id=service["service_id"],
+                        data=service.get("embedding_text") or service.get("description") or service["name"],
+                        metadata=_service_metadata(service),
+                    )
+                    for service in services
+                    if service.get("service_id")
+                ]
+                index.upsert(vectors=vectors)
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    pending = getattr(index.info(), "pending_vector_count", 0)
+                    if not pending:
+                        break
+                    time.sleep(1)
+                CATALOG_HASH_PATH.write_text(digest + "\n", encoding="utf-8")
+        except Exception as exc:
+            logger.warning(
+                "Service vector indexing unavailable; lexical search remains active: %s",
+                exc.__class__.__name__,
+            )
+            return
         _index_ready = True
 
 
 def search_services(query: str, gender: str | None) -> list[dict]:
-    """Return the closest catalog matches, limited to the requested gender."""
+    """Query Upstash's hosted dense plus BM25 hybrid index."""
     allowed = [gender, "Unisex"] if gender in {"Male", "Female"} else ["Male", "Female", "Unisex"]
     gender_filter = " OR ".join(f"gender = '{value}'" for value in allowed)
     results = get_vector_index().query(
@@ -141,12 +151,17 @@ def search_services(query: str, gender: str | None) -> list[dict]:
         top_k=5,
         include_metadata=True,
         filter=gender_filter,
+        query_mode=QueryMode.HYBRID,
+        weighting_strategy=WeightingStrategy.IDF,
+        fusion_algorithm=FusionAlgorithm.RRF,
     )
     options = []
     for hit in results:
         metadata = hit.metadata or {}
         service_id = metadata.get("service_id") or hit.id
         record = SERVICES_BY_ID.get(service_id) or {}
+        if record and record.get("gender") not in allowed:
+            continue
         options.append(
             {
                 "service_id": service_id,
