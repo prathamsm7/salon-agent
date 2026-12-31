@@ -359,7 +359,10 @@ def add_services_to_booking(
                     CancellationRequest.status == "REQUESTED",
                 )
             ):
-                raise VoiceDenied("A cancellation request is already in progress.")
+                raise VoiceDenied(
+                    "The appointment changed while this update was being prepared. "
+                    "Please review it and try again."
+                )
             saved = booking_payload(current)
             existing_ids = {item["service_id"] for item in saved["services"]}
             if any(item["service_id"] in existing_ids for item in canonical):

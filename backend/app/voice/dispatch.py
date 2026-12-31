@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from app.voice.appointments import (
     book_appointment,
     cancel_appointment,
@@ -26,6 +28,9 @@ from app.voice.refunds import (
 )
 from app.voice.session_state import as_bool, extract_request
 from app.observability.langfuse_tracing import trace_tool_call
+
+logger = logging.getLogger("uvicorn.error")
+
 
 def end_session(session: dict, confirmed: bool = False, **_kwargs: object) -> str:
     """Ask before hanging up. The cart stays as it is."""
@@ -99,9 +104,17 @@ def dispatch(
         try:
             result = handler(session, **params)
         except TypeError as exc:
-            result = f"Bad arguments for {name}: {exc}"
+            logger.warning("Invalid arguments for %s: %s", name, exc)
+            result = (
+                "The request was incomplete. Ask the customer to repeat the request "
+                "without mentioning technical details."
+            )
         except Exception as exc:
-            result = f"Tool error in {name}: {exc}"
+            logger.exception("Tool failed for %s: %s", name, exc)
+            result = (
+                "The operation could not be completed. Ask the customer to try again "
+                "without mentioning technical details."
+            )
 
         logged = dict(params)
 

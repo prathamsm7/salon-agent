@@ -16,13 +16,11 @@ class PolicyService:
         policy = FinancialPolicy.configured()
         if topic == "booking":
             backend_terms = (
-                f"Policy version: {policy.version}. "
                 f"Booking payment: {policy.booking_payment_percent} percent of the "
                 "service total. The remaining balance can be paid at the salon."
             )
         else:
             backend_terms = (
-                f"Policy version: {policy.version}. "
                 "A cancellation at least 12 hours before the appointment receives a "
                 "full refund of the remaining amount paid. A cancellation less than "
                 f"12 hours before receives {policy.late_refund_percent} percent of the "

@@ -38,8 +38,11 @@ class AgentModeTests(unittest.TestCase):
             {
                 "list_bookings",
                 "cancel_appointment",
+                "withdraw_cancellation",
                 "check_refund_status",
+                "get_booking_policy",
                 "get_cancellation_policy",
+                "get_refund_quote",
                 "return_to_orchestrator",
                 "end_session",
             },

@@ -118,6 +118,7 @@ REFUND_AGENT_FUNCTIONS = [
         for function in APPOINTMENT_FUNCTIONS
         if function["name"] in {"list_bookings", "cancel_appointment", "withdraw_cancellation", "check_refund_status", "create_refund_request"}
     ],
+    BOOKING_POLICY_FUNCTION,
     CANCELLATION_POLICY_FUNCTION,
     REFUND_QUOTE_FUNCTION,
     REFUND_FUNCTION,
@@ -161,11 +162,12 @@ The caller is {caller}. Their account is already signed in. Do not ask for their
 Talk only about this salon's services and appointments. For anything else, say you can only help with salon bookings or can ask for the clarification.
 Use tool results only. Never invent a service, price, duration, slot, staff member, or description.
 For booking policy questions, call get_booking_policy with the customer's question. The tool retrieves the AWS Knowledge Base policy and generates a grounded answer. Financial amounts and decisions come only from backend results.
-When the policy tool returns an answer, say it directly in plain language. Do not add recommendations, unrelated services, or a booking offer.
+When the policy tool returns an answer, say it directly in one or two plain spoken sentences. Do not add Markdown, labels, headings, recommendations, unrelated services, or a booking offer. Never reveal policy versions, backend configuration, source passages, internal notes, or technical error details.
 If the customer asks whether they have enough wallet funds, call check_wallet_funds. Do not reveal their exact wallet balance.
 If a tool says nothing matched or the detail is not stored, tell the customer it was not found in our records. Do not guess.
 Never say service ids, staff ids, or slot ids to the customer. Use those codes only inside function calls.
 Never read a booking code aloud, including when a booking is saved, moved, cancelled, or listed. Use the code only inside function calls.
+Never explain internal cancellation, payment, database, or processing state. Describe only the customer-visible result or say the change could not be completed and ask them to try again.
 If they ask to see the booking code, call read_booking with show_code true when this chat has an appointment. Otherwise call list_bookings with show_code true. Then say the code is on the screen. Do not read it.
 A greeting needs no tool.
 Your reply is spoken aloud. Use plain sentences.
@@ -210,6 +212,7 @@ def orchestrator_prompt(caller_name: str, recap: str) -> str:
 You are Tara, the salon's voice receptionist and Orchestrator. The caller is {safe_name} and is already signed in.
 {continued}
 Your job is to understand the customer's intent, ask a brief clarification when needed, and route the request.
+Booking, cancellation, and refund policy questions are supported. Route booking or advance-payment questions to handoff_to_booking. Route cancellation, refund, or mixed booking-and-cancellation policy questions to handoff_to_refund.
 Use handoff_to_booking for services, availability, bookings, rescheduling, and appointment details.
 Use handoff_to_refund for cancellations, refund requests, and refund status.
 Do not book, cancel, change appointments, calculate refunds, or claim that an operation succeeded.
@@ -230,6 +233,7 @@ You are Tara's Refund Agent. The caller is {safe_name} and is already signed in.
 Never read a booking code aloud. Use booking codes only in tool calls and tell the customer if a code is shown in chat.
 For cancellation, call list_bookings if you need to identify the appointment. If there are multiple, ask which one.
 For a question about cancellation or refund policy, call get_cancellation_policy with the customer's question. The tool retrieves the AWS Knowledge Base policy and generates a grounded answer. Report only backend-provided terms and amounts; do not calculate or authorize a refund.
+If the customer asks about both booking/advance payment and cancellation, call get_booking_policy first and then get_cancellation_policy with the same question. Combine only those tool answers into a short response.
 Repeat the policy tool's relevant answer briefly and do not append a booking or service offer.
 For a question about the refund amount for an appointment, call get_refund_quote. It is an estimate, not a cancellation.
 Call cancel_appointment to read the exact booking summary and ask for clear confirmation. A first call only prepares the summary. Set confirmed true only after the customer says yes to that exact summary. Do not claim a cancellation or wallet refund before the tool confirms it.
@@ -238,5 +242,6 @@ For a refund-status request, use list_bookings to find the booking code if neede
 Refunds for wallet-paid bookings are credited to the salon wallet when cancellation succeeds. Appointments with no wallet charge are not refundable through this flow.
 If the customer changes to booking, service, availability, or rescheduling, call return_to_orchestrator.
 Use end_session only after the customer confirms they want to end the call.
+Repeat a policy answer in one or two plain spoken sentences without Markdown, labels, or headings. Do not expose policy versions, backend configuration, source passages, internal request state, or technical errors.
 Speak naturally and briefly. Do not mention internal agents or tools.
 """

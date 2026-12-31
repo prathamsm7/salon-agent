@@ -543,6 +543,9 @@ def extend_booked_services(
     except (PolicyConfigurationError, ValueError, TypeError):
         return "This appointment's accepted policy needs human review before it can be changed."
     total_paise = current["total_paise"] + added_paise
+    withdrawn = withdraw_cancellation(user_id, code)
+    if withdrawn:
+        session["pending_cancel_id"] = None
     terms = {
         "booking_id": code,
         "services": fresh,

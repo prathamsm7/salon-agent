@@ -225,6 +225,23 @@ def _init_db_once() -> None:
                     END IF;
                     IF EXISTS (
                         SELECT 1 FROM information_schema.tables
+                        WHERE table_name = 'cancellation_requests'
+                    ) THEN
+                        ALTER TABLE cancellation_requests
+                            DROP CONSTRAINT IF EXISTS cancellation_requests_status_check;
+                        ALTER TABLE cancellation_requests
+                            ADD CONSTRAINT cancellation_requests_status_check
+                            CHECK (
+                                status IN (
+                                    'REQUESTED',
+                                    'COMPLETED',
+                                    'UNDER_REVIEW',
+                                    'WITHDRAWN'
+                                )
+                            );
+                    END IF;
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.tables
                         WHERE table_name = 'wallet_holds'
                     ) THEN
                         ALTER TABLE wallet_holds ADD COLUMN IF NOT EXISTS operation_key VARCHAR(80);

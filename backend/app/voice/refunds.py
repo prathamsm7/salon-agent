@@ -1,12 +1,37 @@
 """Cancellation and wallet-refund tools for the Refund Agent."""
 
 import logging
+import re
 
 from app.db.bookings import preview_refund, refund_status_for_user
 from app.db.errors import VoiceDenied
 from app.services.policy.policy_service import PolicyService
 
 logger = logging.getLogger("uvicorn.error")
+
+_INTERNAL_POLICY_DETAILS = re.compile(
+    r"\b(?:policy version|backend|authoritative terms?|knowledge base|"
+    r"retrieval|metadata|internal notes?|system instructions?|source passages?)\b",
+    re.IGNORECASE,
+)
+
+
+def _customer_policy_answer(answer: str) -> str:
+    """Remove machine-oriented labels and Markdown from a generated policy answer."""
+    lines = []
+    for raw_line in answer.splitlines():
+        line = re.sub(r"^\s{0,3}(?:#{1,6}\s*|[-*+]\s+)", "", raw_line).strip()
+        line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+        line = re.sub(r"[*_`~]", "", line)
+        if line:
+            lines.append(line if line.endswith((".", "!", "?", ";", ":")) else f"{line}.")
+    text = " ".join(lines)
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    public = [sentence.strip() for sentence in sentences if not _INTERNAL_POLICY_DETAILS.search(sentence)]
+    result = " ".join(public).strip()
+    if not result:
+        raise RuntimeError("The generated policy answer was not customer-safe.")
+    return result
 
 
 def _policy_answer(session: dict, topic: str, question: str | None = None) -> str:
@@ -17,10 +42,10 @@ def _policy_answer(session: dict, topic: str, question: str | None = None) -> st
             topic,
             question or f"Explain the salon's {topic} policy to the customer.",
         )
+        return _customer_policy_answer(answer)
     except Exception as exc:
         logger.error("Could not retrieve the %s policy (%s).", topic, type(exc).__name__)
         return "The policy is not available right now. Please try again later."
-    return answer
 
 
 def get_cancellation_policy(
