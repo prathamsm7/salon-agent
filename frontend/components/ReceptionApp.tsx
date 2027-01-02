@@ -8,6 +8,7 @@ import {
   clearToken,
   fetchBookings,
   fetchMe,
+  fetchWallet,
   loadToken,
   saveToken,
   type Account,
@@ -21,6 +22,7 @@ export function ReceptionApp() {
   const [user, setUser] = useState<Account | null>(null);
   const [ready, setReady] = useState(false);
   const [bookings, setBookings] = useState<BookingLists>(emptyBookings);
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [selection, setSelection] = useState<ChatSelection>({ kind: "new" });
   const [chatNonce, setChatNonce] = useState(0);
 
@@ -29,6 +31,14 @@ export function ReceptionApp() {
       setBookings(await fetchBookings(nextToken));
     } catch {
       setBookings(emptyBookings);
+    }
+  }, []);
+
+  const refreshWallet = useCallback(async (nextToken: string) => {
+    try {
+      setWalletBalance((await fetchWallet(nextToken)).balance_inr);
+    } catch {
+      setWalletBalance(null);
     }
   }, []);
 
@@ -42,13 +52,16 @@ export function ReceptionApp() {
       .then((account) => {
         setToken(stored);
         setUser(account);
-        return refreshBookings(stored);
+        return Promise.all([
+          refreshBookings(stored),
+          refreshWallet(stored),
+        ]);
       })
       .catch(() => {
         clearToken();
       })
       .finally(() => setReady(true));
-  }, [refreshBookings]);
+  }, [refreshBookings, refreshWallet]);
 
   useEffect(() => {
     if (selection.kind !== "active") return;
@@ -71,6 +84,7 @@ export function ReceptionApp() {
     setToken(null);
     setUser(null);
     setBookings(emptyBookings);
+    setWalletBalance(null);
     setSelection({ kind: "new" });
   }
 
@@ -91,6 +105,7 @@ export function ReceptionApp() {
           setUser(account);
           setSelection({ kind: "new" });
           void refreshBookings(nextToken);
+          void refreshWallet(nextToken);
         }}
       />
     );
@@ -107,8 +122,13 @@ export function ReceptionApp() {
       token={token}
       mode={selection.kind === "past" ? "past" : selection.kind === "active" ? "active" : "new"}
       conversationId={selection.kind === "new" ? null : selection.booking.conversation_id}
+      walletBalance={walletBalance}
       onBookingsChanged={() => {
         void refreshBookings(token);
+        void refreshWallet(token);
+      }}
+      onWalletChanged={() => {
+        void refreshWallet(token);
       }}
       sidebar={
         <BookingSidebar

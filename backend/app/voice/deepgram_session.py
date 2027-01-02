@@ -86,6 +86,15 @@ _TOOL_ACTIVITY = {
     "withdraw_cancellation": "Updating your cancellation request",
 }
 
+_WALLET_CHANGED_TOOLS = {
+    "book_appointment",
+    "check_booking_status",
+    "cancel_appointment",
+    "add_services",
+    "check_service_update_status",
+    "check_reschedule_status",
+}
+
 
 def tool_activity_message(name: str) -> str | None:
     """Return customer-safe progress text for a potentially slow function call."""
@@ -408,6 +417,9 @@ class DeepgramSalonSession:
             log_action(self.salon, fn.name, params, content)
         else:
             content = dispatch(self.salon, fn.name, params)
+
+        if fn.name in _WALLET_CHANGED_TOOLS:
+            self._emit("json", {"type": "wallet_changed"})
 
         if transition:
             try:

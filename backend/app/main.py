@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.auth import router as auth_router
+from app.api.admin import router as admin_router
 from app.api.bookings import router as bookings_router
 from app.api.calender_test import router as calender_test_router
 from app.api.voice import router as voice_router
@@ -64,6 +65,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_router, prefix="/api/auth")
+app.include_router(admin_router, prefix="/api/admin")
 app.include_router(bookings_router, prefix="/api")
 app.include_router(wallet_router, prefix="/api")
 app.include_router(voice_router, prefix="/api")

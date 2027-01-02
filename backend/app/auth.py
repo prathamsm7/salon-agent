@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import OtpCode, User
+from app.db.wallet import ensure_welcome_credit
 from app.db.session import get_db
 from app.mail import send_sign_in_code
 
@@ -99,6 +100,8 @@ def verify_otp(db: Session, email: str, code: str) -> User:
             raise HTTPException(status_code=400, detail={"code": "name_required"})
         user = User(email=email, name=row.pending_name)
         db.add(user)
+    db.flush()
+    ensure_welcome_credit(db, user.id)
     db.delete(row)
     db.commit()
     db.refresh(user)

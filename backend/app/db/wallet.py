@@ -12,6 +12,8 @@ from app.db.models import User, WalletTransaction
 from app.db.models_extras import WalletHold
 from app.db.session import SessionLocal
 
+WELCOME_CREDIT_INR = 1000
+
 
 def wallet_balance(db: Session, user_id: int) -> Decimal:
     """Return a customer's current balance in rupees."""
@@ -114,6 +116,37 @@ def credit_wallet(user_id: int, amount_inr: int, reference: str) -> dict:
                 )
             return _credit_result(db, transaction, duplicate=True)
         return _credit_result(db, transaction, duplicate=False)
+
+
+def ensure_welcome_credit(db: Session, user_id: int) -> bool:
+    """Credit a new account once without committing the caller's login transaction."""
+    user = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if user is None:
+        raise VoiceDenied("The user could not be loaded for the welcome credit.")
+    reference = f"welcome-credit:v1:{user_id}"
+    transaction = db.scalar(
+        select(WalletTransaction).where(WalletTransaction.reference == reference)
+    )
+    if transaction is not None:
+        if (
+            transaction.user_id != user_id
+            or transaction.kind != "welcome_credit"
+            or transaction.amount_inr != WELCOME_CREDIT_INR
+        ):
+            raise WalletCreditConflict(
+                "The welcome credit reference conflicts with another transaction."
+            )
+        return False
+    db.add(
+        WalletTransaction(
+            user_id=user_id,
+            reference=reference,
+            kind="welcome_credit",
+            amount_inr=WELCOME_CREDIT_INR,
+        )
+    )
+    db.flush()
+    return True
 
 
 def charge_booking(

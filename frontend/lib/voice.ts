@@ -8,6 +8,7 @@ export type VoiceHandlers = {
   onError: (message: string) => void;
   onMic: (enabled: boolean) => void;
   onConversation?: (id: number) => void;
+  onWalletChanged?: () => void;
 };
 
 const TARGET_RATE = 24000;
@@ -314,6 +315,10 @@ export function connectVoice(
 
     if (message.type === "conversation" && typeof message.id === "number") {
       handlers.onConversation?.(message.id);
+      return;
+    }
+    if (message.type === "wallet_changed") {
+      handlers.onWalletChanged?.();
       return;
     }
 

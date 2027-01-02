@@ -22,6 +22,10 @@ export type BookingLists = {
   past: BookingSummary[];
 };
 
+export type WalletSummary = {
+  balance_inr: number;
+};
+
 export type StoredMessage = {
   role: "user" | "assistant" | "choice";
   content: string;
@@ -82,6 +86,10 @@ export function fetchMe(token: string) {
 
 export function fetchBookings(token: string) {
   return request<BookingLists>("/api/bookings", {}, token);
+}
+
+export function fetchWallet(token: string) {
+  return request<WalletSummary>("/api/wallet", {}, token);
 }
 
 export function fetchMessages(token: string, conversationId: number) {

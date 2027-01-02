@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from app.db.bookings import (
     add_services_to_booking,
+    AUTO_REFUND_LIMIT_PAISE,
     booking_for_user,
     booking_operation_status,
     cancel_booking,
@@ -280,6 +281,15 @@ def cancel_appointment(
             return str(exc)
         if request["status"] == "UNDER_REVIEW":
             session["pending_cancel_id"] = None
+            amount = request.get("refund_paise")
+            if amount is not None and amount > AUTO_REFUND_LIMIT_PAISE:
+                return (
+                    f"Your booking qualifies for an estimated refund of {_rupees(amount)} rupees. "
+                    "Because refunds above 500 rupees need salon approval, the request has been "
+                    "sent for review. Your appointment remains confirmed for now. You will "
+                    "receive the refund in your salon wallet only after the salon accepts "
+                    "the cancellation."
+                )
             return (
                 "This request needs human review. The appointment has not been cancelled "
                 "and no refund has been issued."

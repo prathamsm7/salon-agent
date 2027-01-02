@@ -75,11 +75,18 @@ def get_refund_quote(session: dict, booking_id: str | None = None, **_) -> str:
     except VoiceDenied as exc:
         return str(exc)
     whole, paise = divmod(quote["refund_paise"], 100)
-    return (
+    answer = (
         f"If the cancellation were requested now, the estimated wallet refund would be "
         f"{whole}.{paise:02d} rupees. This is only an estimate: the final result uses "
         "the time the cancellation request is received. Nothing has been cancelled."
     )
+    if quote.get("requires_approval"):
+        answer += (
+            " Refunds above 500 rupees require salon approval. If you later choose to "
+            "cancel, I can send the eligible refund for review; your booking remains "
+            "unchanged until it is approved and you confirm cancellation."
+        )
+    return answer
 
 
 def check_refund_status(
@@ -100,7 +107,20 @@ def check_refund_status(
         whole, paise = divmod(result["refund_paise"], 100)
         return f"The completed wallet refund is {whole}.{paise:02d} rupees."
     if result["status"] == "UNDER_REVIEW":
-        return "This refund needs team review. Do not claim it has been completed."
+        amount = result.get("refund_paise")
+        if type(amount) is int and amount > 0:
+            whole, paise = divmod(amount, 100)
+            return (
+                f"Your booking qualifies for an estimated refund of {whole}.{paise:02d} rupees. "
+                "Because this amount needs salon approval, the request has been sent for review. "
+                "Your appointment remains confirmed for now. You will receive the refund in "
+                "your salon wallet only after the salon accepts the cancellation."
+            )
+        return (
+            "Your request is with the salon team for review. Your appointment remains "
+            "confirmed for now, and the wallet refund is issued only after the salon accepts "
+            "the cancellation."
+        )
     if result["status"] == "REQUESTED":
         return "The cancellation request has not been confirmed. No refund has been issued."
     return "No completed refund has been recorded for this appointment."

@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_user, issue_token, normalize_email, request_otp, verify_otp
 from app.db.models import User
+from app.db.wallet import ensure_welcome_credit
 from app.db.session import get_db
 
 router = APIRouter()
@@ -54,5 +55,7 @@ def otp_verify(body: OtpVerify, db: Session = Depends(get_db)):
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(current_user)):
+def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ensure_welcome_credit(db, user.id)
+    db.commit()
     return _user_out(user)

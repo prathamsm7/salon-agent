@@ -35,6 +35,9 @@ _LOCKED = (
     "Tell the customer the change has to be made more than 12 hours before the start."
 )
 
+AUTO_REFUND_LIMIT_PAISE = 50_000
+REFUND_APPROVAL_REASON = "Refund approval required because the amount exceeds 500 rupees."
+
 ALLOW_EXISTING_BOOKING_SERVICE_ADDITIONS = False
 
 
@@ -500,6 +503,10 @@ def _booking_policy(booking: Booking) -> FinancialPolicy:
     )
 
 
+def refund_requires_approval(amount_paise: int) -> bool:
+    return amount_paise > AUTO_REFUND_LIMIT_PAISE
+
+
 def _request_review(db, request: CancellationRequest, reason: str) -> None:
     request.status = "UNDER_REVIEW"
     request.reason = reason
@@ -539,6 +546,15 @@ def _request_review(db, request: CancellationRequest, reason: str) -> None:
                 },
             )
         )
+    else:
+        existing.status = "UNDER_REVIEW"
+        existing.amount_paise = request.eligible_paise or 0
+        existing.payload = {
+            **(existing.payload or {}),
+            "reason": reason,
+            "cancellation_id": request.id,
+            "refund_paise": request.eligible_paise,
+        }
 
 
 def preview_refund(user_id: int, code: str) -> dict:
@@ -576,7 +592,11 @@ def preview_refund(user_id: int, code: str) -> dict:
                 raise ValueError("The appointment has already started.")
         except (PolicyConfigurationError, ValueError) as exc:
             raise VoiceDenied("This refund requires human review.") from exc
-        return {"refund_paise": amount, "policy_version": policy.version}
+        return {
+            "refund_paise": amount,
+            "policy_version": policy.version,
+            "requires_approval": refund_requires_approval(amount),
+        }
 
 
 def refund_status_for_user(user_id: int, code: str) -> dict | None:
@@ -601,7 +621,11 @@ def refund_status_for_user(user_id: int, code: str) -> dict | None:
             )
         )
         if review:
-            return {"status": "UNDER_REVIEW", "refund_paise": None}
+            return {
+                "status": "UNDER_REVIEW",
+                "refund_paise": request.eligible_paise if request else review.amount_paise,
+                "reason": (request.reason if request else None) or review.payload.get("reason"),
+            }
         if request is None:
             return {"status": "NOT_REQUESTED", "refund_paise": None}
         if request.status == "COMPLETED":
@@ -639,12 +663,31 @@ def prepare_cancellation(user_id: int, code: str) -> dict:
             .where(CancellationRequest.booking_id == booking.id)
             .with_for_update()
         )
-        if request and request.status in {"COMPLETED", "UNDER_REVIEW"}:
+        if request and request.status == "COMPLETED":
             return {
                 "status": request.status,
                 "refund_paise": request.eligible_paise,
                 "reason": request.reason,
             }
+        if request and request.status == "UNDER_REVIEW":
+            if request.reason != "An appointment update needs human review.":
+                return {
+                    "status": request.status,
+                    "refund_paise": request.eligible_paise,
+                    "reason": request.reason,
+                }
+            review = db.scalar(
+                select(FinancialOperation).where(
+                    FinancialOperation.booking_id == request.booking_id,
+                    FinancialOperation.kind == "REFUND_REVIEW",
+                    FinancialOperation.operation_key == f"review:{request.id}",
+                )
+            )
+            if review:
+                db.delete(review)
+            request.status = "REQUESTED"
+            request.reason = None
+            request.eligible_paise = None
         if booking.status != "confirmed":
             raise VoiceDenied("This appointment cannot be cancelled automatically.")
         slot = db.get(Slot, booking.slot_id)
@@ -667,6 +710,9 @@ def prepare_cancellation(user_id: int, code: str) -> dict:
             request.eligible_paise = None
             request.reason = None
         elif request.eligible_paise is not None:
+            if refund_requires_approval(request.eligible_paise):
+                _request_review(db, request, REFUND_APPROVAL_REASON)
+                db.commit()
             return {
                 "status": request.status,
                 "refund_paise": request.eligible_paise,
@@ -704,6 +750,8 @@ def prepare_cancellation(user_id: int, code: str) -> dict:
             if amount is None:
                 raise ValueError("The appointment has already started.")
             request.eligible_paise = amount
+            if refund_requires_approval(amount):
+                _request_review(db, request, REFUND_APPROVAL_REASON)
         except (PolicyConfigurationError, ValueError) as exc:
             _request_review(db, request, str(exc))
         db.commit()
@@ -737,7 +785,12 @@ def withdraw_cancellation(user_id: int, code: str) -> bool:
         return True
 
 
-def cancel_booking(user_id: int, code: str) -> dict | None:
+def cancel_booking(
+    user_id: int,
+    code: str,
+    *,
+    approved_by_admin: bool = False,
+) -> dict | None:
     """Apply the saved cancellation result and queue calendar deletion."""
     with SessionLocal() as db:
         lock_wallet(db, user_id)
@@ -755,8 +808,28 @@ def cancel_booking(user_id: int, code: str) -> dict | None:
         )
         if request is None:
             raise VoiceDenied("Review the cancellation summary before confirming.")
+        review = None
         if request.status == "UNDER_REVIEW":
-            raise VoiceDenied("This cancellation needs human review. No refund was issued.")
+            if not approved_by_admin:
+                raise VoiceDenied("This cancellation needs human review. No refund was issued.")
+            review = db.scalar(
+                select(FinancialOperation).where(
+                    FinancialOperation.booking_id == booking.id,
+                    FinancialOperation.user_id == user_id,
+                    FinancialOperation.kind == "REFUND_REVIEW",
+                    FinancialOperation.status == "UNDER_REVIEW",
+                    FinancialOperation.operation_key == f"review:{request.id}",
+                )
+            )
+            if (
+                review is None
+                or request.reason != REFUND_APPROVAL_REASON
+                or review.amount_paise != request.eligible_paise
+            ):
+                raise VoiceDenied(
+                    "This review is not eligible for manual approval."
+                )
+            request.status = "REQUESTED"
         if request.status == "COMPLETED":
             loaded = db.scalar(booking_query().where(Booking.id == booking.id))
             if loaded is None:
@@ -780,12 +853,26 @@ def cancel_booking(user_id: int, code: str) -> dict | None:
             amount = policy.cancellation_refund(captured, refunded, start, request.requested_at)
             if amount is None or amount != request.eligible_paise:
                 raise ValueError("The cancellation result could not be confirmed.")
+            if refund_requires_approval(amount) and not approved_by_admin:
+                _request_review(db, request, REFUND_APPROVAL_REASON)
+                db.commit()
+                raise VoiceDenied(
+                    "This refund requires salon approval. The appointment has not been cancelled."
+                )
         except (PolicyConfigurationError, ValueError) as exc:
             _request_review(db, request, str(exc))
             db.commit()
             raise VoiceDenied("This cancellation needs human review. No refund was issued.") from exc
         reference = f"refund:{booking.id}:{request.id}"
         refund_booking(db, user_id, code, amount, reference)
+        if review is not None:
+            review.status = "COMPLETED"
+            review.payload = {
+                **(review.payload or {}),
+                "approved": True,
+                "approved_by_admin": True,
+                "approved_at": datetime.now(timezone.utc).isoformat(),
+            }
         db.add(
             FinancialOperation(
                 operation_key=reference,
@@ -826,6 +913,21 @@ def cancel_booking(user_id: int, code: str) -> dict | None:
 
     process_operation(delete_key)
     return payload
+
+
+def approve_cancellation_review(code: str) -> dict:
+    """Approve one threshold-based refund review without weakening other checks."""
+    with SessionLocal() as db:
+        booking = db.scalar(select(Booking).where(Booking.code == code))
+        if booking is None:
+            raise VoiceDenied("That appointment was not found.")
+        user_id = booking.user_id
+    if user_id is None:
+        raise VoiceDenied("That appointment has no customer account.")
+    result = cancel_booking(user_id, code, approved_by_admin=True)
+    if result is None:
+        raise VoiceDenied("That appointment could not be cancelled.")
+    return result
 
 
 def reschedule_booking(

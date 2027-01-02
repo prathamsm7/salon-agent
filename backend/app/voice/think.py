@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from deepgram.types.think_settings_v1 import ThinkSettingsV1
-from deepgram.types.think_settings_v1provider import ThinkSettingsV1Provider_Google
+from deepgram.types.think_settings_v1provider import ThinkSettingsV1Provider_Google,ThinkSettingsV1Provider_Anthropic
 
 from app.voice.prompt import (
     AGENT_FUNCTIONS,
@@ -32,9 +32,9 @@ def think_settings(
         raise ValueError(f"Unknown voice agent role: {role}")
 
     return ThinkSettingsV1(
-        provider=ThinkSettingsV1Provider_Google(
-            type="google",
-            model="gemini-3.5-flash-lite",
+        provider=ThinkSettingsV1Provider_Anthropic(
+            type="anthropic",
+            model="claude-sonnet-5-5",
         ),
         prompt=prompt,
         functions=AGENT_FUNCTIONS[role],

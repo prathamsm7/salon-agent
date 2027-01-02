@@ -144,6 +144,8 @@ def ensure_services_indexed() -> None:
 
 def search_services(query: str, gender: str | None) -> list[dict]:
     """Query Upstash's hosted dense plus BM25 hybrid index."""
+    if gender not in {"Male", "Female", "Unisex"}:
+        raise ValueError("A confirmed gender is required before searching services.")
     allowed = [gender, "Unisex"] if gender in {"Male", "Female"} else ["Male", "Female", "Unisex"]
     gender_filter = " OR ".join(f"gender = '{value}'" for value in allowed)
     results = get_vector_index().query(
@@ -181,6 +183,38 @@ def search_services(query: str, gender: str | None) -> list[dict]:
     return options
 
 
+def infer_service_gender(queries: list[str]) -> str | None:
+    """Infer gender from unambiguous terms, ignoring terms shared by both genders."""
+    gender_signals: list[str] = []
+    for query in queries:
+        needle = " ".join(str(query).lower().split())
+        if not needle:
+            continue
+        term_genders: dict[str, set[str]] = {}
+        for service in SERVICES_BY_ID.values():
+            service_gender = service.get("gender")
+            if service_gender not in {"Male", "Female"}:
+                continue
+            terms = [
+                str(service.get("name") or ""),
+                *[str(value) for value in (service.get("aliases") or [])],
+                *[str(value) for value in (service.get("search_keywords") or [])],
+            ]
+            for term in terms:
+                normalized = " ".join(term.lower().split())
+                if normalized and normalized in needle:
+                    term_genders.setdefault(normalized, set()).add(service_gender)
+        for genders in term_genders.values():
+            if len(genders) == 1:
+                gender_signals.extend(genders)
+    signals = set(gender_signals)
+    if signals == {"Female"}:
+        return "Female"
+    if signals == {"Male"}:
+        return "Male"
+    return None
+
+
 def _catalog(session: dict) -> dict[str, dict]:
     """Services the caller has been shown or has already put in the cart."""
     catalog = {}
@@ -198,18 +232,53 @@ def find_services(
     queries: list[str] | None = None,
     categories: list[str] | None = None,
     gender: str | None = None,
+    gender_confirmed: bool = False,
     **_,
 ) -> str:
     """Search once per phrase the customer named and show the matches on screen."""
-    query_list = [q for q in (queries or categories or session.get("categories") or []) if q]
+    query_list = [
+        q
+        for q in (
+            queries
+            or categories
+            or session.get("pending_gender_queries")
+            or session.get("categories")
+            or []
+        )
+        if q
+    ]
     if not query_list:
         return "Which service should I search for you?"
 
-    g = normalize_gender(gender) or session.get("gender")
+    explicit = normalize_gender(gender)
+    pending_gender = normalize_gender(session.get("pending_gender"))
+    g = explicit or session.get("gender")
+    if not g and gender_confirmed and pending_gender:
+        g = pending_gender
     if g not in {"Male", "Female", "Unisex"}:
         g = None
-    if g:
-        session["gender"] = g
+    if not g:
+        inferred = infer_service_gender(query_list)
+        session["pending_gender"] = inferred
+        session["pending_gender_queries"] = query_list
+        session["categories"] = query_list
+        if inferred == "Female":
+            return (
+                "Ask exactly: Are you looking for services for women? Do not search "
+                "until the customer confirms."
+            )
+        if inferred == "Male":
+            return (
+                "Ask exactly: Are you looking for services for men? Do not search "
+                "until the customer confirms."
+            )
+        return (
+            "Gender is required to search these services. Ask whether they want "
+            "services for men, women, or unisex. Do not search yet."
+        )
+    session["gender"] = g
+    session["pending_gender"] = None
+    session["pending_gender_queries"] = None
 
     shown: list[dict] = []
     seen: set[str] = set()
@@ -324,6 +393,9 @@ SERVICE_FUNCTIONS = [
         "name": "find_services",
         "description": (
             "Search the service into the catalog. Pass exactly one descriptive phrase per service or problem. "
+            "A confirmed gender is required before searching. If none is known, omit gender so the "
+            "tool can ask for confirmation; use gender_confirmed true only after the customer agrees "
+            "to the tool's suggested gender. "
             "Haircut and beard is two phrases. Dry frizzy hair is one phrase, for example "
             "\"dry frizzy hair smoother treatment\". Do not add synonym queries. "
             "A named service includes gender and the treatment, for example "
@@ -342,6 +414,13 @@ SERVICE_FUNCTIONS = [
                     ),
                 },
                 "gender": {"type": "string", "enum": ["Male", "Female", "Unisex"]},
+                "gender_confirmed": {
+                    "type": "boolean",
+                    "description": (
+                        "True only when the customer confirms the gender suggested by the last "
+                        "find_services response."
+                    ),
+                },
             },
             "required": ["queries"],
         },

@@ -24,7 +24,9 @@ type ReceptionChatProps = {
   token: string;
   mode: "new" | "active" | "past";
   conversationId: number | null;
+  walletBalance: number | null;
   onBookingsChanged: () => void;
+  onWalletChanged: () => void;
   sidebar?: ReactNode;
 };
 
@@ -62,7 +64,9 @@ export function ReceptionChat({
   token,
   mode,
   conversationId,
+  walletBalance,
   onBookingsChanged,
+  onWalletChanged,
   sidebar,
 }: ReceptionChatProps) {
   const [input, setInput] = useState("");
@@ -186,6 +190,10 @@ export function ReceptionChat({
         onConversation: (nextId) => {
           liveConversation.current = nextId;
         },
+        onWalletChanged: () => {
+          if (sessionId.current !== id) return;
+          onWalletChanged();
+        },
       },
       mic,
       token,
@@ -233,7 +241,7 @@ export function ReceptionChat({
 
   return (
     <div className="kk-chat-page kk-chat-shell">
-      <ReceptionHeader />
+      <ReceptionHeader walletBalance={walletBalance} />
       <div className="kk-chat-workspace">
         {sidebar}
         <main className="kk-chat-main">

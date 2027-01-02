@@ -5,6 +5,7 @@ from typing import Any
 from unittest.mock import patch
 
 from app.services.policy.financial_policy import FinancialPolicy, PolicyConfigurationError
+from app.db.bookings import refund_requires_approval
 
 
 class FinancialPolicyTests(unittest.TestCase):
@@ -32,6 +33,10 @@ class FinancialPolicyTests(unittest.TestCase):
             self.policy.cancellation_refund(10001, 1000, self.start, self.start - timedelta(hours=1)),
             2250,
         )
+
+    def test_refund_approval_limit_includes_exactly_500_rupees(self):
+        self.assertFalse(refund_requires_approval(50_000))
+        self.assertTrue(refund_requires_approval(50_001))
 
     def test_started_appointment_requires_review_but_salon_cancellation_refunds(self):
         self.assertIsNone(self.policy.cancellation_refund(10000, 0, self.start, self.start))

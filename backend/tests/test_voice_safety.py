@@ -8,12 +8,63 @@ from app.db.bookings import add_services_to_booking
 from app.db.errors import VoiceDenied
 from app.services.policy.financial_policy import FinancialPolicy
 from app.voice.deepgram_session import tool_activity_message
-from app.voice.appointments import _format_saved, extend_booked_services, read_booking
+from app.voice.appointments import (
+    _format_saved,
+    cancel_appointment,
+    extend_booked_services,
+    read_booking,
+)
 from app.voice.dispatch import HANDLERS, _add_services, dispatch
-from app.voice.refunds import get_cancellation_policy
+from app.voice.refunds import get_cancellation_policy, get_refund_quote
 
 
 class PolicyResponseSafetyTests(unittest.TestCase):
+    def test_large_refund_quote_mentions_approval_without_cancel_offer(self):
+        with patch(
+            "app.voice.refunds.preview_refund",
+            return_value={
+                "refund_paise": 70_000,
+                "requires_approval": True,
+                "policy_version": "1.0",
+            },
+        ):
+            result = get_refund_quote(
+                {"user_id": 4, "booking_id": "BOOK-TEST"},
+            )
+
+        self.assertIn("700.00 rupees", result)
+        self.assertIn("Refunds above 500 rupees require salon approval", result)
+        self.assertIn("Nothing has been cancelled", result)
+
+    def test_large_refund_cancellation_uses_positive_review_message(self):
+        current = {
+            "booking_id": "BOOK-TEST",
+            "stored_status": "confirmed",
+            "staff_name": "Neha",
+            "time": "6:00 PM",
+            "date": "2027-01-03",
+            "services": [{"name": "Hair Styling"}],
+        }
+        with (
+            patch("app.voice.appointments.booking_for_user", return_value=current),
+            patch(
+                "app.voice.appointments.prepare_cancellation",
+                return_value={
+                    "status": "UNDER_REVIEW",
+                    "refund_paise": 70_000,
+                    "reason": "Refund approval required because the amount exceeds 500 rupees.",
+                },
+            ),
+        ):
+            result = cancel_appointment(
+                {"user_id": 4},
+                booking_id="BOOK-TEST",
+            )
+
+        self.assertIn("qualifies for an estimated refund of 700.00 rupees", result)
+        self.assertIn("sent for review", result)
+        self.assertIn("appointment remains confirmed for now", result)
+        self.assertIn("only after the salon accepts the cancellation", result)
     def test_tool_activity_messages_are_customer_safe(self):
         self.assertEqual(
             tool_activity_message("check_availability"),
